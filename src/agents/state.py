@@ -12,6 +12,7 @@ class AgentState(TypedDict):
     financial_metrics: Dict[str, Any]
     risk_analysis: Optional[str]
     
+    company_overview: Optional[str]  # 2-3 sentence business description for the report header
     macro_analysis: Optional[str]
     competitor_analysis: Optional[str] # NEW: Stores competitor intel
     competitors: Optional[List[Dict[str, Any]]]  # structured peers; listed ones carry XBRL history

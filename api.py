@@ -54,6 +54,7 @@ def initial_state(ticker: str) -> dict:
         "filing_chunks_indexed": False,
         "financial_metrics": {},
         "risk_analysis": None,
+        "company_overview": None,
         "macro_analysis": None,
         "competitor_analysis": None,
         "competitors": [],

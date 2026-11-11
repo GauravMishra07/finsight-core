@@ -141,8 +141,9 @@ def macro_reviewer_node(state: AgentState) -> dict:
     prompt = f"""
     You are an expert Strategic Equity Analyst evaluating {name} (ticker: {ticker}).
     Based on BOTH the official 10-K filing text and the LIVE real-time news below, output a STRICT JSON object
-    (a single object, not an array) with three keys:
+    (a single object, not an array) with four keys:
 
+    - "company_overview": 2-3 plain sentences on what the company does, its main segments or products, and where it sells. No opinions or figures.
     - "macro_analysis": A 2-paragraph summary of industry headwinds, regulatory risks, and current market sentiment based on the latest news.
     - "competitors": An array of up to 6 competitor objects, most threatening first, each with:
       "name" (company name), "ticker" (its US stock ticker, or null if private or non-US listed),
@@ -177,6 +178,7 @@ def macro_reviewer_node(state: AgentState) -> dict:
 
         competitors = _competitors(raw.get("competitors"))
         return {
+            "company_overview": _as_text(raw.get("company_overview"), None),
             "macro_analysis": _as_text(raw.get("macro_analysis"), "Not available."),
             "competitors": competitors,
             "competitor_analysis": _competitor_text(competitors),

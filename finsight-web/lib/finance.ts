@@ -8,6 +8,7 @@ export type Report = {
   tenant_id: string;
   financial_metrics: Metrics;
   risk_analysis?: string | null;
+  company_overview?: string | null; // absent on reports cached before this field existed
   macro_analysis?: string | null;
   competitor_analysis?: string | null;
   upcoming_projects?: string | null;

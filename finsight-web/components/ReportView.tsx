@@ -117,6 +117,7 @@ export default function ReportView() {
               {report.savedAt ? ` · generated ${new Date(report.savedAt).toLocaleString()}` : ""}
               {report.sample && " · pre-generated sample, Re-run for a live analysis"}
             </p>
+            {report.company_overview && <p className="mt-2 max-w-3xl text-sm text-ink-2">{report.company_overview}</p>}
           </div>
           <div className="flex flex-wrap gap-2">
             <button className={btn} onClick={run} title="Runs the full pipeline again (~2 min)">
