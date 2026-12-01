@@ -3,6 +3,7 @@ from langchain_pinecone import PineconeEmbeddings
 from typing import List
 from config.settings import settings
 from config.logger import setup_logger
+from config.telemetry import step
 import os
 
 logger = setup_logger(__name__)
@@ -24,10 +25,12 @@ class Embedder:
         self.embeddings = PineconeEmbeddings(model=model_name)
         logger.info("Pinecone Embedding model connected successfully.")
 
+    @step("pinecone.embed_docs", "embedding")
     def embed_documents(self, texts: List[str]) -> List[List[float]]:
         """Embeds a list of text chunks for database insertion."""
         return self.embeddings.embed_documents(texts)
 
+    @step("pinecone.embed_query", "embedding")
     def embed_query(self, query: str) -> List[float]:
         """Embeds a single search query."""
         return self.embeddings.embed_query(query)

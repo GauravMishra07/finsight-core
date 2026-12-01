@@ -3,6 +3,7 @@ import time
 from pinecone import Pinecone, ServerlessSpec
 from config.settings import settings
 from config.logger import setup_logger
+from config.telemetry import step
 from typing import List, Dict, Any
 
 logger = setup_logger(__name__)
@@ -39,6 +40,7 @@ class PineconeManager:
         self.index = self.pc.Index(self.index_name)
         logger.info(f"Connected to Pinecone index: {self.index_name}")
 
+    @step("pinecone.cache_check")
     def has_document(self, namespace: str, document_id: str) -> bool:
         """True only if the document was fully upserted (chunk_0 is written last)."""
         try:
@@ -54,6 +56,7 @@ class PineconeManager:
         except Exception as e:
             logger.warning(f"Could not delete namespace {namespace}: {e}")
 
+    @step("pinecone.upsert")
     def upsert_chunks(self, tenant_id: str, document_id: str, chunks: List[str],embeddings: List[List[float]], start_index: int = 0):
         """Upsert ONE batch. IDs stay deterministic: {document_id}_chunk_{global index}."""
         vectors = [
@@ -71,6 +74,7 @@ class PineconeManager:
 
     # search() stays exactly as it is
 
+    @step("pinecone.search", "retriever")
     def search(self, tenant_id: str, query_embedding: List[float], top_k: int = 5) -> List[Dict[str, Any]]:
         """
         Searches ONLY within the specific tenant's namespace.

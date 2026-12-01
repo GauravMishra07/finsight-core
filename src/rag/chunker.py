@@ -2,6 +2,7 @@
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from bs4 import BeautifulSoup
 from config.logger import setup_logger
+from config.telemetry import step
 
 logger = setup_logger(__name__)
 
@@ -33,6 +34,7 @@ class TextChunker:
         
         return cleaned_text
 
+    @step("chunk")
     def chunk_text(self, raw_text: str):
         # 1. Strip raw HTML markup
         cleaned_text = self.clean_html(raw_text)

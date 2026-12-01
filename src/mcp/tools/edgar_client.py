@@ -9,6 +9,7 @@ from typing import NamedTuple, Optional
 import requests
 
 from config.logger import setup_logger
+from config.telemetry import step
 
 logger = setup_logger(__name__)
 
@@ -90,6 +91,7 @@ class EdgarDataClient:
             return Company(hit[2], hit[1], [hit[0]])
         raise ValueError(f"No SEC registered company found for '{clean}'.")
 
+    @step("sec.latest_10k")
     def get_latest_10k_filing(self, ticker_or_name: str):
         """
         Cheap call: returns (company, filing) without downloading the document.
@@ -119,6 +121,7 @@ class EdgarDataClient:
         del raw
         return text
 
+    @step("sec.filing_text")
     def get_filing_text(self, filing) -> Optional[str]:
         """Expensive call: download + strip. Returns capped plain text or None."""
         for attempt in range(2):

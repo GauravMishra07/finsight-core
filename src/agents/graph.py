@@ -6,8 +6,18 @@ from src.agents.risk_analyst import risk_analyst_node
 from src.agents.macro_reviewer import macro_reviewer_node
 from src.agents.underwriter import underwriter_node
 from config.logger import setup_logger
+from config import telemetry
 
 logger = setup_logger(__name__)
+
+
+def _timed(name, fn):
+    """Per-agent latency; also tags LLM calls made inside with the node name."""
+    def node(state):
+        telemetry.current_node.set(name)  # each node runs in its own copied context, so this doesn't leak
+        with telemetry.span(name, node=True):
+            return fn(state)
+    return node
 
 def build_finsight_graph():
     """
@@ -22,10 +32,9 @@ def build_finsight_graph():
     workflow = StateGraph(AgentState)
     
     # 2. Register Nodes (Agents)
-    workflow.add_node("extractor", extractor_node)
-    workflow.add_node("risk_analyst", risk_analyst_node)
-    workflow.add_node("macro_reviewer", macro_reviewer_node)
-    workflow.add_node("underwriter", underwriter_node)
+    for name, fn in [("extractor", extractor_node), ("risk_analyst", risk_analyst_node),
+                     ("macro_reviewer", macro_reviewer_node), ("underwriter", underwriter_node)]:
+        workflow.add_node(name, _timed(name, fn))
     
     # 3. Define Entry Point
     workflow.set_entry_point("extractor")

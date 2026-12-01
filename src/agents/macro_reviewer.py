@@ -12,6 +12,7 @@ from src.mcp.tools.edgar_client import edgar_client
 from src.agents.risk_analyst import peer_metrics
 from config.settings import settings
 from config.logger import setup_logger
+from config.telemetry import step
 
 logger = setup_logger(__name__)
 
@@ -34,6 +35,7 @@ def _company_name(ticker: str) -> str:
     return name
 
 
+@step("news.ddg")
 def _fetch_news(name: str, ticker: str) -> str:
     """Try the news endpoint first, then general web search. Never raises."""
     query = f"{name} ({ticker}) stock news"

@@ -30,6 +30,7 @@ extractor → (risk_analyst ∥ macro_reviewer, run in parallel) → underwriter
 - `GET /health` → `{status: "ok"}` (frontend wake-up ping; keep it free of work).
 - `POST /api/v1/analyze {ticker}` → AgentState minus `raw_filing_text`; 502 if the filing can't be ingested. Synchronous, takes 60–150 s.
 - `POST /api/v1/chat {ticker, tenant_id, user_query, chat_history, memo_text, financial_metrics}` → `{answer}`. Uses only the last 6 history messages and `memo_text[:3000]`.
+Both responses carry `telemetry` (`config/telemetry.py:summary`): `total_ms`, per-agent `nodes` ms, per-step `steps` {count, ms} (steps nest and overlap across the parallel branches, so they don't sum to the total), per-call `llm` (model, tokens, cached, cost at Groq list price, fallback, rate-limit wait), `cost_usd`. Wrap new I/O in `@step("name")` and keep all LLM calls in `config/llm.py:chat`, or they won't be measured. Update `telemetry.PRICES` when Groq changes prices.
 Changing these shapes means updating `finsight-web/lib/finance.ts` (types) and `lib/api.ts`.
 
 ## Free-tier memory rules (backend OOM is the main production risk)
