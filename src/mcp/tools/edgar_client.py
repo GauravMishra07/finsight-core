@@ -33,6 +33,10 @@ class Filing(NamedTuple):
     cik: int
 
 
+def _norm(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
 @step("parse.strip_html")
 def _strip_html(html: str) -> str:
     html = re.sub(r"(?is)<(script|style).*?>.*?</\1>", " ", html)
@@ -83,11 +87,12 @@ class EdgarDataClient:
         except ValueError:
             pass
 
-        # Fallback: company name (prefix match first, then substring)
-        q = clean.lower()
+        # Fallback: company name (prefix match first, then substring). Letters and digits only, so
+        # "JP Morgan Chase" matches SEC's "JPMORGAN CHASE & CO".
+        q = _norm(clean)
         rows = self._ticker_rows()
-        hit = next((r for r in rows if r[2].lower().startswith(q)), None) \
-            or next((r for r in rows if q in r[2].lower()), None)
+        hit = q and (next((r for r in rows if _norm(r[2]).startswith(q)), None)
+                     or next((r for r in rows if q in _norm(r[2])), None))
         if hit:
             return Company(hit[2], hit[1], [hit[0]])
         raise ValueError(f"No SEC registered company found for '{clean}'.")
