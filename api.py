@@ -1,11 +1,12 @@
 # api.py
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-from typing import List, Dict, Optional, Any
+from pydantic import BaseModel, Field, field_validator
+from typing import List, Dict, Any, Literal
 import json
 import sys
 import os
+import threading
 
 # Ensure Python can find the src directory
 sys.path.append(os.path.abspath(os.path.dirname(__file__)))
@@ -13,10 +14,12 @@ sys.path.append(os.path.abspath(os.path.dirname(__file__)))
 from src.agents.graph import finsight_graph
 from src.rag.embedder import embedder
 from src.rag.vector_store import vector_store
+from src.mcp.tools.edgar_client import edgar_client
 from config.settings import settings
 from config.llm import chat
 from config.logger import setup_logger
 from config import telemetry
+from config.cache import TTLCache, RateLimiter
 
 logger = setup_logger(__name__)
 
@@ -29,16 +32,50 @@ app.add_middleware(
 )
 
 # --- Pydantic Data Models ---
+# Ticker or company name ("MSFT", "BRK.B", "Procter & Gamble").
+TICKER = r"^[A-Za-z0-9 .&'\-]+$"
+
 class AnalyzeRequest(BaseModel):
-    ticker: str
+    ticker: str = Field(min_length=1, max_length=80, pattern=TICKER)
+
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]  # no client-supplied system messages
+    content: str = Field(max_length=4000)
 
 class ChatRequest(BaseModel):
-    ticker: str
-    tenant_id: str
-    user_query: str
-    chat_history: List[Dict[str, str]]
-    memo_text: str
+    ticker: str = Field(min_length=1, max_length=80, pattern=TICKER)
+    tenant_id: str = Field(max_length=120, pattern=r"^[A-Z0-9 .&'\-]+__[0-9\-]{20}$")  # {TICKER}__{accession}
+    user_query: str = Field(min_length=1, max_length=1000)
+    chat_history: List[ChatTurn] = Field(default=[], max_length=6)
+    memo_text: str = Field(default="", max_length=60_000)  # only the first 3000 chars are used
     financial_metrics: Dict[str, Any] = {}
+
+    @field_validator("user_query")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("question is empty")
+        return v.strip()
+
+    @field_validator("financial_metrics")
+    @classmethod
+    def _small_metrics(cls, v: dict) -> dict:
+        if len(json.dumps(v)) > 40_000:  # real reports are ~5-10 KB with 5-year history
+            raise ValueError("financial_metrics too large")
+        return v
+
+# Only one pipeline at a time: two concurrent runs can OOM the 512 MB Render instance.
+_analyze_slot = threading.Semaphore(1)
+# Finished, error-free reports keyed (ticker, accession); 6 h keeps the news section reasonably fresh.
+_report_cache = TTLCache(maxsize=8, ttl=6 * 3600)
+# First-turn chat answers keyed (namespace, normalised question); follow-ups depend on history, so they skip it.
+_answer_cache = TTLCache(maxsize=128, ttl=6 * 3600)
+_chat_limit = RateLimiter(limit=10, window=60)
+
+def _client_ip(http: Request) -> str:
+    # Render's proxy puts the real client first in X-Forwarded-For. shortcut: spoofable, fine for a usage limit, not for auth.
+    fwd = http.headers.get("x-forwarded-for", "")
+    return fwd.split(",")[0].strip() or (http.client.host if http.client else "?")
 
 # --- API Endpoints ---
 @app.api_route("/health", methods=["GET", "HEAD"])  # HEAD: UptimeRobot's free monitors ping with HEAD
@@ -76,8 +113,19 @@ def initial_state(ticker: str) -> dict:
 @app.post("/api/v1/analyze")
 def generate_memo(request: AnalyzeRequest):
     """Triggers the LangGraph multi-agent pipeline."""
+    if not _analyze_slot.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail="Another analysis is running. Please try again in a minute.")
     run = telemetry.start_run()
     try:
+        # Cheap submissions lookup: the same 10-K and a recent run means we can reuse the report.
+        try:
+            key = (request.ticker.strip().upper(), edgar_client.get_latest_10k_filing(request.ticker)[1].accession_no)
+        except Exception:
+            key = None  # unknown ticker etc.: the pipeline reports it properly below
+        cached = key and _report_cache.get(key)
+        if cached:
+            return {**cached, "cached": True, "telemetry": _log_telemetry("analyze_cached", request.ticker, run)}
+
         # Run LangGraph pipeline
         final_state = finsight_graph.invoke(initial_state(request.ticker))
         final_state["telemetry"] = _log_telemetry("analyze", request.ticker, run)
@@ -88,16 +136,21 @@ def generate_memo(request: AnalyzeRequest):
                 detail=f"Could not ingest the SEC filing: {final_state.get('errors')}",
             )
         if not final_state.get("final_memo"):
-            raise HTTPException(status_code=500, detail=str(final_state.get("errors")))
+            logger.error(f"No memo for {request.ticker}: {final_state.get('errors')}")
+            raise HTTPException(status_code=500, detail="The memo could not be generated. Please try again.")
         final_state.pop("raw_filing_text", None)  # ~50 KB the UI never uses
         final_state.pop("evidence", None)  # eval-only context, ~20 KB
+        if key and not final_state.get("errors"):  # never cache a degraded report; a retry may fix it
+            _report_cache.set(key, final_state)
         return final_state # includes "errors" so the UI can show them as warnings
-    
+
     except HTTPException:
         raise
-    except Exception as e:
+    except Exception:
         logger.exception("Analyze pipeline failed")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Internal error while analysing. Please try again.")
+    finally:
+        _analyze_slot.release()
 
 def answer_question(request: ChatRequest) -> tuple[str, list[str]]:
     """(answer, contexts the model saw). Shared by the chat endpoint and evals/run_evals.py."""
@@ -133,7 +186,7 @@ def answer_question(request: ChatRequest) -> tuple[str, list[str]]:
 
     messages_for_llm = [{"role": "system", "content": system_prompt}]
     for msg in request.chat_history[-6:]:
-        messages_for_llm.append(msg)
+        messages_for_llm.append(msg.model_dump())
 
     messages_for_llm.append({"role": "user", "content": request.user_query})
 
@@ -147,14 +200,20 @@ def answer_question(request: ChatRequest) -> tuple[str, list[str]]:
 
 
 @app.post("/api/v1/chat")
-async def chat_assistant(request: ChatRequest):
-    """Handles RAG-based follow-up questions."""
+def chat_assistant(request: ChatRequest, http: Request):
+    """Handles RAG-based follow-up questions. Plain def: its blocking I/O runs in the thread pool, not the event loop."""
+    if not _chat_limit.allow(_client_ip(http)):
+        raise HTTPException(status_code=429, detail="Too many questions in a minute. Please wait a moment.")
     run = telemetry.start_run()
+    key = None if request.chat_history else (request.tenant_id, " ".join(request.user_query.lower().split()))
     try:
-        answer, _ = answer_question(request)
-        return {"answer": answer, "telemetry": _log_telemetry("chat", request.ticker, run)}
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.exception("Analyze pipeline failed")
-        raise HTTPException(status_code=500, detail=str(e))
+        answer = key and _answer_cache.get(key)
+        endpoint = "chat_cached" if answer else "chat"
+        if not answer:
+            answer, _ = answer_question(request)
+            if key:
+                _answer_cache.set(key, answer)
+        return {"answer": answer, "telemetry": _log_telemetry(endpoint, request.ticker, run)}
+    except Exception:
+        logger.exception("Chat failed")
+        raise HTTPException(status_code=500, detail="The copilot could not answer. Please try again.")

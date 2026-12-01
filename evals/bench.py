@@ -58,6 +58,8 @@ def run_memos(arm, tickers, runs, gap):
         for t in tickers:
             if (t, i) in done:
                 continue
+            if hasattr(api, "_report_cache"):  # time the pipeline, not a cache hit (absent on the baseline tag)
+                api._report_cache.clear()
             if i == 0:
                 risk_analyst._cache.clear()
                 macro_reviewer._name_cache.clear()
