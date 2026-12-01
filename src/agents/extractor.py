@@ -1,5 +1,6 @@
 # src/agents/extractor.py
 import gc
+import time
 
 from src.agents.state import AgentState
 from src.mcp.tools.edgar_client import edgar_client
@@ -7,10 +8,13 @@ from src.rag.chunker import chunker
 from src.rag.embedder import embedder
 from src.rag.vector_store import vector_store
 from config.logger import setup_logger
+from config.telemetry import pmap
 
 logger = setup_logger(__name__)
 
-BATCH_SIZE = 50  # chunks embedded + upserted at a time
+BATCH_SIZE = 96  # chunks per embed + upsert call; 96 is Pinecone's max inputs per multilingual-e5-large request
+INGEST_WORKERS = 3  # batches in flight at once; each holds ~96 chunks + vectors (~3 MB), safe on 512 MB
+BATCH_TRIES = 3  # a transient Pinecone error (e.g. a 429) shouldn't fail the whole memo
 
 
 def extractor_node(state: AgentState) -> dict:
@@ -55,19 +59,24 @@ def extractor_node(state: AgentState) -> dict:
         total = len(chunks)
         logger.info(f"[Extractor Agent] Embedding + upserting {total} chunks in batches of {BATCH_SIZE}...")
 
-        # Last batch first, so chunk_0 is written LAST (the cache check relies on this)
-        for start in reversed(range(0, total, BATCH_SIZE)):
+        def index_batch(start: int):
             batch = chunks[start:start + BATCH_SIZE]
-            embs = embedder.embed_documents(batch)
-            vector_store.upsert_chunks(
-                tenant_id=namespace,
-                document_id=document_id,
-                chunks=batch,
-                embeddings=embs,
-                start_index=start,
-            )
-            del embs, batch
-            gc.collect()
+            for attempt in range(BATCH_TRIES):  # re-upserting is safe: chunk IDs are deterministic
+                try:
+                    vector_store.upsert_chunks(tenant_id=namespace, document_id=document_id, chunks=batch,
+                                               embeddings=embedder.embed_documents(batch), start_index=start)
+                    return
+                except Exception:
+                    if attempt == BATCH_TRIES - 1:
+                        raise
+                    logger.warning(f"[Extractor Agent] Batch at chunk {start} failed (try {attempt + 1}); retrying")
+                    time.sleep(2 ** attempt)
+
+        # Batch 0 only after every other batch is in, so chunk_0 is written LAST (the cache check relies on this)
+        starts = list(range(0, total, BATCH_SIZE))
+        pmap(index_batch, starts[1:], workers=INGEST_WORKERS)
+        index_batch(0)
+        gc.collect()
 
         logger.info("[Extractor Agent] Extraction and indexing complete.")
         return {

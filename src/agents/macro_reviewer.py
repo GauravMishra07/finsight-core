@@ -125,22 +125,21 @@ def macro_reviewer_node(state: AgentState) -> dict:
     name = _company_name(ticker)
 
     # 1. Official context from the 10-K (Pinecone)
-    logger.info(f"[Qualitative Agent] Querying vector DB for {name} ({ticker}) official SEC context...")
-    retrieved_context = ""
-    try:
-        query_embedding = embedder.embed_query(
-            "strategic initiatives, upcoming projects, new products, research and development pipeline, competitors, market risks"
-        )
-        matches = vector_store.search(tenant_id=tenant_id, query_embedding=query_embedding, top_k=15)
-        retrieved_context = "\n...\n".join(
-            m["metadata"]["text"] for m in matches if m.get("metadata", {}).get("text")
-        )
-    except Exception:
-        logger.exception("Vector search failed in macro reviewer")
+    def sec_context() -> str:
+        logger.info(f"[Qualitative Agent] Querying vector DB for {name} ({ticker}) official SEC context...")
+        try:
+            query_embedding = embedder.embed_query(
+                "strategic initiatives, upcoming projects, new products, research and development pipeline, competitors, market risks"
+            )
+            matches = vector_store.search(tenant_id=tenant_id, query_embedding=query_embedding, top_k=15)
+            return "\n...\n".join(m["metadata"]["text"] for m in matches if m.get("metadata", {}).get("text"))
+        except Exception:
+            logger.exception("Vector search failed in macro reviewer")
+            return ""
 
-    # 2. Real-time news
+    # 2. Real-time news (independent of the vector search, so both run at once; neither raises)
     logger.info(f"[Qualitative Agent] Fetching real-time news for '{name}' via DuckDuckGo...")
-    realtime_news = _fetch_news(name, ticker)
+    retrieved_context, realtime_news = pmap(lambda f: f(), [sec_context, lambda: _fetch_news(name, ticker)], workers=2)
 
     # 3. LLM synthesis
     prompt = f"""

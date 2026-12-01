@@ -14,7 +14,9 @@ class TextChunker:
             chunk_overlap=chunk_overlap,
             separators=["\n\n", "\n", " ", ""]
         )
+        self.split = step("chunk.split")(self.splitter.split_text)
 
+    @step("parse.clean_html")
     def clean_html(self, raw_html: str) -> str:
         """Strips HTML/XBRL tags and converts SEC filing into clean plain text."""
         logger.info("Cleaning HTML/XBRL markup from SEC document...")
@@ -42,6 +44,6 @@ class TextChunker:
         logger.info(f"Cleaned text size: {len(cleaned_text)} characters (reduced from {len(raw_text)})")
         
         # 2. Split cleaned text into vector-friendly chunks
-        return self.splitter.split_text(cleaned_text)
+        return self.split(cleaned_text)
 
 chunker = TextChunker()
