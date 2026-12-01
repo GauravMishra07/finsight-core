@@ -35,12 +35,13 @@ export const getSample = (ticker: string): Promise<Report | null> =>
 
 const inFlight = new Map<string, Promise<Report>>();
 
-/** Runs the 4-agent pipeline. Concurrent calls for one ticker share a request so the 512 MB backend never runs it twice. */
-export function analyze(ticker: string): Promise<Report> {
+/** Runs the 4-agent pipeline. Concurrent calls for one ticker share a request so the 512 MB backend never runs it twice.
+ *  `fresh` (the Re-run button) makes the backend skip its 6 h report cache. */
+export function analyze(ticker: string, fresh = false): Promise<Report> {
   const key = ticker.toUpperCase();
   let p = inFlight.get(key);
   if (!p) {
-    p = call<Report>(`${BASE}/analyze`, { method: "POST", body: JSON.stringify({ ticker: key }) }, 180_000)
+    p = call<Report>(`${BASE}/analyze`, { method: "POST", body: JSON.stringify({ ticker: key, fresh }) }, 180_000)
       .then((r) => ({ ...r, ticker: key }))
       .finally(() => inFlight.delete(key));
     inFlight.set(key, p);

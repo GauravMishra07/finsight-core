@@ -28,10 +28,10 @@ three LangGraph supersteps: (extractor + filing search ∥ news) → (risk_analy
 
 ## API contract (`api.py`)
 - `GET /health` → `{status: "ok"}` (frontend wake-up ping; keep it free of work).
-- `POST /api/v1/analyze {ticker}` → AgentState minus `raw_filing_text`; 502 if the filing can't be ingested. Synchronous, takes 60–150 s.
+- `POST /api/v1/analyze {ticker, fresh?}` → AgentState minus `raw_filing_text`; 502 if the filing can't be ingested. Synchronous, takes 60–150 s.
 - `POST /api/v1/chat {ticker, tenant_id, user_query, chat_history, memo_text, financial_metrics}` → `{answer}`. Uses only the last 6 history messages and `memo_text[:3000]`.
 - Guardrails (`tests/test_guardrails.py`): pydantic rejects bad input with 422 (history roles only `user`/`assistant`, ≤6 turns; `user_query` ≤1000 chars; `tenant_id` must look like `{TICKER}__{accession}`; metrics ≤40 KB). `/analyze` runs one pipeline at a time (`_analyze_slot`, else 429) and `/chat` allows 10 questions/min per IP (429). 500s carry a generic message; details go to the log only.
-- Caches (`config/cache.py`, in-process, gone on restart): `/analyze` reuses an error-free report for the same (ticker, latest accession) for 6 h and adds `cached: true`; `/chat` reuses first-turn answers by (namespace, normalised question). `evals/bench.py` clears the report cache so it times the pipeline.
+- Caches (`config/cache.py`, in-process, gone on restart): `/analyze` reuses an error-free report for the same (ticker, latest accession) for 6 h and adds `cached: true`, unless `fresh: true` (the Re-run button), which runs every agent again (the filing's embeddings are still reused when the namespace exists); `/chat` reuses first-turn answers by (namespace, normalised question). `evals/bench.py` clears the report cache so it times the pipeline.
 Both responses carry `telemetry` (`config/telemetry.py:summary`): `total_ms`, per-agent `nodes` ms, per-step `steps` {count, ms} (steps nest and overlap across the parallel branches, so they don't sum to the total), per-call `llm` (model, tokens, cached, cost at Groq list price, fallback, rate-limit wait), `cost_usd`. Wrap new I/O in `@step("name")` and keep all LLM calls in `config/llm.py:chat`, or they won't be measured. Update `telemetry.PRICES` when Groq changes prices.
 Changing these shapes means updating `finsight-web/lib/finance.ts` (types) and `lib/api.ts`.
 
