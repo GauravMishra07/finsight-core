@@ -20,10 +20,10 @@ Backend (`.env` at repo root locally, never commit it; set the same keys in the 
 Frontend: `NEXT_PUBLIC_API_BASE_URL` (e.g. `https://<service>.onrender.com/api/v1`). It is inlined at **build** time, so it must be set in the Vercel dashboard (redeploy after changing it) or in `finsight-web/.env.local` locally. The backend `.env` is not read by Next.js.
 
 ## Pipeline (`src/agents/graph.py`)
-START → (extractor ∥ news); extractor → (risk_analyst ∥ filing_search); (filing_search + news) → macro_reviewer; (risk_analyst + macro_reviewer) → underwriter. `news` needs only the ticker, so it overlaps the cold ingest. Shared state: `src/agents/state.py` (`AgentState`; `errors` is append-only via `operator.add`).
+three LangGraph supersteps: (extractor + filing search ∥ news) → (risk_analyst ∥ macro_reviewer) → underwriter. `news` needs only the ticker, so it overlaps the cold ingest. A node starts only after the whole previous step finishes, so don't add a node to one branch (it makes the other branch wait) and keep the underwriter's incoming edge a join (`add_edge([...], ...)`): two plain edges from different steps run it twice. Shared state: `src/agents/state.py` (`AgentState`; `errors` is append-only via `operator.add`).
 - **extractor**: resolves the latest 10-K (`src/mcp/tools/edgar_client.py`, a direct SEC client on `requests`; edgartools was dropped because its pandas/pyarrow imports cost ~100 MB), chunks it, embeds with Pinecone hosted inference (`multilingual-e5-large`, 1024-dim), and upserts to namespace `{TICKER}__{accession}`. Cache hit = `{doc}_chunk_0` exists, and chunk 0 is written **last**, so keep the reversed batch order.
 - **risk_analyst**: SEC `companyconcept` XBRL API → `financial_metrics[label] = {value: "$1,234", source, history: [{fy, end, val}]}` (last 5 FYs, oldest first). `EBITDA` is derived (OperatingIncomeLoss + first D&A tag covering the latest year). `Market Cap` = SEC shares outstanding × Yahoo chart price, never cached, has `as_of` and `history: []`, N/A when it fails the public-float check (multi-class filers like BRK). Falls back to scraping the statement pages (`history: []`, no EBITDA). Then Groq writes a summary. XBRL tags (and the 4 peers in macro_reviewer) are fetched in parallel with `telemetry.pmap` (use it, not a bare ThreadPoolExecutor, or telemetry loses the request context); every sec.gov request from `risk_analyst` goes through `_get`, which paces them at `SEC_GAP` to stay under SEC's 10 req/s.
-- **macro_reviewer**: reads `filing_context` (Pinecone top-15, from `filing_search`) + `news` (DuckDuckGo `ddgs`, from `news`; both nodes never raise, and `api.py` pops both keys) → company_overview (2-3 sentences, shown in the report header), macro, competitors, projects (JSON mode). `competitors` is a list of `{name, ticker, threat: High|Medium|Low|null, overlap, note}`; the first `MAX_PEERS` (4) with a ticker also get `sec_name` + `metrics` (same shape as `financial_metrics`, exact-ticker lookup only, no filing-page fallback). `competitor_analysis` is the Markdown rendering of that list.
+- **macro_reviewer**: reads `filing_context` (Pinecone top-15, fetched at the end of the extractor node by `filing_search`) + `news` (DuckDuckGo `ddgs`, from the `news` node; neither raises, and `api.py` pops both keys) → company_overview (2-3 sentences, shown in the report header), macro, competitors, projects (JSON mode). `competitors` is a list of `{name, ticker, threat: High|Medium|Low|null, overlap, note}`; the first `MAX_PEERS` (4) with a ticker also get `sec_name` + `metrics` (same shape as `financial_metrics`, exact-ticker lookup only, no filing-page fallback). `competitor_analysis` is the Markdown rendering of that list.
 - **underwriter**: Markdown memo with fixed headings. The frontend parses the verdict from `## Final Underwriting Recommendation`, so keep that heading.
 
 ## API contract (`api.py`)
@@ -37,7 +37,7 @@ Changing these shapes means updating `finsight-web/lib/finance.ts` (types) and `
 
 ## Free-tier memory rules (backend OOM is the main production risk)
 - No local ML models or torch: embeddings use Pinecone's hosted inference.
-- Filing text is capped at `MAX_CHARS` (480k) and embedded in batches of 96 (Pinecone's per-request max), 2 batches in flight via `pmap` (3 slowed each other down on Render's fractional CPU) (batch 0 last, after the rest), then `gc.collect()`. Don't load whole filings into lists of objects.
+- Filing text is capped at `MAX_CHARS` (480k) and embedded in batches of 96 (Pinecone's per-request max), 3 batches in flight via `pmap` (2 was slower on Render) (batch 0 last, after the rest), then `gc.collect()`. Don't load whole filings into lists of objects.
 - Run one uvicorn worker; each extra worker duplicates memory.
 - Don't return large blobs from the API.
 - Frontend side: cache reports in localStorage (last 5, `lib/store.ts`), dedupe in-flight analyze calls (`lib/api.ts`), and never auto-trigger a re-run.
@@ -54,7 +54,7 @@ Changing these shapes means updating `finsight-web/lib/finance.ts` (types) and `
 .venv/Scripts/python -m pytest tests/test_history.py   # or call the test functions directly; pytest isn't in requirements
 .venv/Scripts/python tests/test_competitors.py         # offline; peer lookup is stubbed
 .venv/Scripts/python -m tests.test_llm                 # offline; Groq retry/fallback with a stubbed client
-.venv/Scripts/python -m tests.test_graph               # offline; node wiring/overlap with stubbed nodes
+.venv/Scripts/python -m tests.test_graph               # offline; supersteps: overlap, underwriter runs once
 python tests/test_e2e.py                               # live: hits SEC, Pinecone, Groq
 # frontend (from finsight-web/)
 node --test lib/finance.test.ts                        # Node >= 22.18

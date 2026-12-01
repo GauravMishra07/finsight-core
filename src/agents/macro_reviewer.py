@@ -127,18 +127,18 @@ def news_node(state: AgentState) -> dict:
     return {"news": _fetch_news(name, ticker)}
 
 
-def filing_search_node(state: AgentState) -> dict:
-    """Official 10-K context from Pinecone; runs after the extractor has indexed the filing. Never raises."""
-    logger.info(f"[Qualitative Agent] Querying vector DB for {state.get('ticker')} official SEC context...")
+@step("filing_search")
+def filing_search(tenant_id: str) -> str:
+    """Official 10-K context from Pinecone (top 15 chunks). Never raises."""
     try:
         query_embedding = embedder.embed_query(
             "strategic initiatives, upcoming projects, new products, research and development pipeline, competitors, market risks"
         )
-        matches = vector_store.search(tenant_id=state.get("tenant_id"), query_embedding=query_embedding, top_k=15)
-        return {"filing_context": "\n...\n".join(m["metadata"]["text"] for m in matches if m.get("metadata", {}).get("text"))}
+        matches = vector_store.search(tenant_id=tenant_id, query_embedding=query_embedding, top_k=15)
+        return "\n...\n".join(m["metadata"]["text"] for m in matches if m.get("metadata", {}).get("text"))
     except Exception:
         logger.exception("Vector search failed in macro reviewer")
-        return {"filing_context": ""}
+        return ""
 
 
 def macro_reviewer_node(state: AgentState) -> dict:
