@@ -17,6 +17,8 @@ class AgentState(TypedDict):
     competitor_analysis: Optional[str] # NEW: Stores competitor intel
     competitors: Optional[List[Dict[str, Any]]]  # structured peers; listed ones carry XBRL history
     upcoming_projects: Optional[str] # NEW: Stores future initiatives
+    news: Optional[str]  # DDG headlines, fetched while the extractor runs
+    filing_context: Optional[str]  # top-15 10-K chunks for the macro reviewer
     evidence: Optional[List[str]]  # macro reviewer's SEC excerpts + news, for evals; never sent to the UI
 
     

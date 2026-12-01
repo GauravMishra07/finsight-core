@@ -119,27 +119,33 @@ def _competitor_text(rows: list) -> str:
     return "\n".join(lines)
 
 
+def news_node(state: AgentState) -> dict:
+    """Starts with the extractor (needs only the ticker), so a cold ingest hides the DDG latency. Never raises."""
+    ticker = state.get("ticker")
+    name = _company_name(ticker)
+    logger.info(f"[Qualitative Agent] Fetching real-time news for '{name}' via DuckDuckGo...")
+    return {"news": _fetch_news(name, ticker)}
+
+
+def filing_search_node(state: AgentState) -> dict:
+    """Official 10-K context from Pinecone; runs after the extractor has indexed the filing. Never raises."""
+    logger.info(f"[Qualitative Agent] Querying vector DB for {state.get('ticker')} official SEC context...")
+    try:
+        query_embedding = embedder.embed_query(
+            "strategic initiatives, upcoming projects, new products, research and development pipeline, competitors, market risks"
+        )
+        matches = vector_store.search(tenant_id=state.get("tenant_id"), query_embedding=query_embedding, top_k=15)
+        return {"filing_context": "\n...\n".join(m["metadata"]["text"] for m in matches if m.get("metadata", {}).get("text"))}
+    except Exception:
+        logger.exception("Vector search failed in macro reviewer")
+        return {"filing_context": ""}
+
+
 def macro_reviewer_node(state: AgentState) -> dict:
     ticker = state.get("ticker")
-    tenant_id = state.get("tenant_id")
     name = _company_name(ticker)
-
-    # 1. Official context from the 10-K (Pinecone)
-    def sec_context() -> str:
-        logger.info(f"[Qualitative Agent] Querying vector DB for {name} ({ticker}) official SEC context...")
-        try:
-            query_embedding = embedder.embed_query(
-                "strategic initiatives, upcoming projects, new products, research and development pipeline, competitors, market risks"
-            )
-            matches = vector_store.search(tenant_id=tenant_id, query_embedding=query_embedding, top_k=15)
-            return "\n...\n".join(m["metadata"]["text"] for m in matches if m.get("metadata", {}).get("text"))
-        except Exception:
-            logger.exception("Vector search failed in macro reviewer")
-            return ""
-
-    # 2. Real-time news (independent of the vector search, so both run at once; neither raises)
-    logger.info(f"[Qualitative Agent] Fetching real-time news for '{name}' via DuckDuckGo...")
-    retrieved_context, realtime_news = pmap(lambda f: f(), [sec_context, lambda: _fetch_news(name, ticker)], workers=2)
+    retrieved_context = state.get("filing_context") or ""
+    realtime_news = state.get("news") or "No recent news found."
 
     # 3. LLM synthesis
     prompt = f"""

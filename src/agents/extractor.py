@@ -13,7 +13,7 @@ from config.telemetry import pmap
 logger = setup_logger(__name__)
 
 BATCH_SIZE = 96  # chunks per embed + upsert call; 96 is Pinecone's max inputs per multilingual-e5-large request
-INGEST_WORKERS = 3  # batches in flight at once; each holds ~96 chunks + vectors (~3 MB), safe on 512 MB
+INGEST_WORKERS = 2  # batches in flight; Render's fractional CPU made 3 threads slow each other down (embed 5-11 s/batch)
 BATCH_TRIES = 3  # a transient Pinecone error (e.g. a 429) shouldn't fail the whole memo
 
 
