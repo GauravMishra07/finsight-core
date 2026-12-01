@@ -2,8 +2,9 @@
 # Per-request latency, token and cost collector. Feeds the API response, evals/bench.py and LangSmith.
 import time
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from functools import wraps
 
 from langsmith import traceable
@@ -98,6 +99,17 @@ def step(name: str, run_type: str = "tool"):
                 return traced(*a, **kw)
         return wrapper
     return deco
+
+
+def pmap(fn, items, workers: int = 4) -> list:
+    """Thread-pool map that keeps the request's telemetry context (plain pools don't copy contextvars).
+    One context copy per item: a Context can't be entered by two threads at once."""
+    items = list(items)
+    if not items:
+        return []
+    jobs = [(copy_context(), x) for x in items]
+    with ThreadPoolExecutor(min(workers, len(items))) as pool:
+        return list(pool.map(lambda j: j[0].run(fn, j[1]), jobs))
 
 
 def summary(run: Run | None = None) -> dict:

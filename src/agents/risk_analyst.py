@@ -2,6 +2,8 @@
 import os
 import json
 import gc
+import threading
+import time
 from datetime import date
 
 import requests
@@ -11,7 +13,7 @@ from src.mcp.tools.edgar_client import edgar_client
 from config.settings import settings
 from config.logger import setup_logger
 from config.llm import chat
-from config.telemetry import step
+from config.telemetry import pmap, step
 import re
 from bs4 import BeautifulSoup
 
@@ -35,6 +37,23 @@ METRICS = [
 
 _session = requests.Session()
 _cache: dict = {}  # cik -> metrics_dict (in memory, tiny)
+
+SEC_GAP = 0.12  # SEC fair access allows 10 requests/s; the parallel XBRL and peer fetches share this pace
+_sec_lock = threading.Lock()
+_sec_next = 0.0
+
+
+def _get(url: str, **kw):
+    """_session.get, paced for sec.gov hosts so parallel fetches stay under SEC's rate limit."""
+    global _sec_next
+    if "sec.gov" in url:
+        with _sec_lock:
+            now = time.monotonic()
+            wait = _sec_next - now
+            _sec_next = max(_sec_next, now) + SEC_GAP
+        if wait > 0:
+            time.sleep(wait)
+    return _session.get(url, **kw)
 
 
 HISTORY_YEARS = 5
@@ -65,7 +84,7 @@ def _annual_series(rows: list, is_flow: bool) -> list:
 def _fetch_concept(cik: int, tag: str, is_flow: bool) -> list:
     """Annual (10-K, full-year) USD series for one tag. Response is a few KB."""
     url = f"https://data.sec.gov/api/xbrl/companyconcept/CIK{int(cik):010d}/us-gaap/{tag}.json"
-    r = _session.get(url, headers={"User-Agent": IDENTITY}, timeout=20)
+    r = _get(url, headers={"User-Agent": IDENTITY}, timeout=20)
     if r.status_code != 200:
         return []
     rows = r.json().get("units", {}).get("USD", [])
@@ -106,7 +125,7 @@ def _market_cap(cik: int, symbol: str | None) -> dict:
         shares = None
         # dei is the 10-K/10-Q cover page; multi-class filers (GOOGL) only report it per class, so fall back to us-gaap
         for tax, tag in (("dei", "EntityCommonStockSharesOutstanding"), ("us-gaap", "CommonStockSharesOutstanding")):
-            r = _session.get(f"https://data.sec.gov/api/xbrl/companyconcept/CIK{int(cik):010d}/{tax}/{tag}.json",
+            r = _get(f"https://data.sec.gov/api/xbrl/companyconcept/CIK{int(cik):010d}/{tax}/{tag}.json",
                              headers={"User-Agent": IDENTITY}, timeout=20)
             rows = r.json().get("units", {}).get("shares", []) if r.status_code == 200 else []
             if rows:
@@ -114,7 +133,7 @@ def _market_cap(cik: int, symbol: str | None) -> dict:
                 break
         if not shares:
             return out
-        r = _session.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol.replace('.', '-')}",
+        r = _get(f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol.replace('.', '-')}",
                          params={"range": "1d", "interval": "1d"}, headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
         meta = r.json()["chart"]["result"][0]["meta"]
         if meta.get("currency") != "USD" or not meta.get("regularMarketPrice"):
@@ -122,7 +141,7 @@ def _market_cap(cik: int, symbol: str | None) -> dict:
         price, as_of = meta["regularMarketPrice"], date.fromtimestamp(meta["regularMarketTime"]).isoformat()
         # Multi-class filers (BRK) report one class's count against another class's price; the SEC public
         # float (non-affiliate value, usually most of the cap) catches that, so show N/A rather than a wrong number.
-        r = _session.get(f"https://data.sec.gov/api/xbrl/companyconcept/CIK{int(cik):010d}/dei/EntityPublicFloat.json",
+        r = _get(f"https://data.sec.gov/api/xbrl/companyconcept/CIK{int(cik):010d}/dei/EntityPublicFloat.json",
                          headers={"User-Agent": IDENTITY}, timeout=20)
         floats = r.json().get("units", {}).get("USD", []) if r.status_code == 200 else []
         if floats and shares["val"] * price < 0.2 * max(floats, key=lambda x: x["end"])["val"]:
@@ -139,7 +158,7 @@ def _fmt(v):
     return f"${v:,.0f}" if v is not None else "N/A"
 
 def _sec_get(url: str) -> str:
-    r = _session.get(url, headers={"User-Agent": IDENTITY}, timeout=20)
+    r = _get(url, headers={"User-Agent": IDENTITY}, timeout=20)
     r.raise_for_status()
     return r.text
 
@@ -271,21 +290,31 @@ def peer_metrics(ticker: str):
 
 
 def _xbrl_metrics(cik: int) -> dict:
+    def fetch(job):
+        if job is None:
+            return _ebitda(cik)  # longest chain (operating income, then D&A tags), so it is queued first
+        tag, is_flow = job
+        try:
+            return _fetch_concept(cik, tag, is_flow)
+        except Exception as e:
+            logger.warning(f"XBRL fetch failed for {tag}: {e}")
+            return []
+
+    jobs = [(tag, is_flow) for _, _, tags, is_flow in METRICS for tag in tags]
+    ebitda, *results = pmap(fetch, [None] + jobs)
+    fetched = dict(zip(jobs, results))
+
     out = {}
     for label, source, tags, is_flow in METRICS:
         series = []
         for tag in tags:
-            try:
-                s = _fetch_concept(cik, tag, is_flow)
-            except Exception as e:
-                logger.warning(f"XBRL fetch failed for {tag}: {e}")
-                continue
+            s = fetched[(tag, is_flow)]
             # Filers switch tags over time (NVDA's RevenueFromContract... stops in 2022), so keep the freshest series.
             if s and (not series or s[-1]["end"] > series[-1]["end"]):
                 series = s
         val = series[-1]["val"] if series else None
         out[label] = {"value": _fmt(val), "source": source, "history": series}
-    out["EBITDA"] = _ebitda(cik)
+    out["EBITDA"] = ebitda
     return out
 
 

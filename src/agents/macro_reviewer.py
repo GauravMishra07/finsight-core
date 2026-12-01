@@ -12,7 +12,7 @@ from src.mcp.tools.edgar_client import edgar_client
 from src.agents.risk_analyst import peer_metrics
 from config.settings import settings
 from config.logger import setup_logger
-from config.telemetry import step
+from config.telemetry import pmap, step
 
 logger = setup_logger(__name__)
 
@@ -93,12 +93,15 @@ def _competitors(raw) -> list:
             "overlap": str(c.get("overlap") or ""),
             "note": str(c.get("note") or ""),
         })
-    for r in [r for r in rows if r["ticker"]][:MAX_PEERS]:
+    def fetch(t):
         try:
-            hit = peer_metrics(r["ticker"])
+            return peer_metrics(t)
         except Exception:
-            logger.exception(f"Peer metrics failed for {r['ticker']}")
-            hit = None
+            logger.exception(f"Peer metrics failed for {t}")
+            return None
+
+    peers = [r for r in rows if r["ticker"]][:MAX_PEERS]
+    for r, hit in zip(peers, pmap(fetch, [r["ticker"] for r in peers])):
         if hit:
             r["sec_name"], r["metrics"] = hit
     return rows
