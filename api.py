@@ -144,6 +144,8 @@ def generate_memo(request: AnalyzeRequest):
                 raise HTTPException(status_code=500, detail="The memo could not be generated. Please try again.")
             final_state.pop("raw_filing_text", None)  # ~50 KB the UI never uses
             final_state.pop("evidence", None)  # eval-only context, ~20 KB
+            final_state.pop("filing_context", None)  # macro inputs, already inside evidence
+            final_state.pop("news", None)
             if key and not final_state.get("errors"):  # never cache a degraded report; a retry may fix it
                 _report_cache.set(key, final_state)
             return final_state # includes "errors" so the UI can show them as warnings

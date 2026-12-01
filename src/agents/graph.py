@@ -1,9 +1,9 @@
 # src/agents/graph.py
-from langgraph.graph import StateGraph, END
+from langgraph.graph import StateGraph, START, END
 from src.agents.state import AgentState
 from src.agents.extractor import extractor_node
 from src.agents.risk_analyst import risk_analyst_node
-from src.agents.macro_reviewer import macro_reviewer_node
+from src.agents.macro_reviewer import macro_reviewer_node, news_node, filing_search_node
 from src.agents.underwriter import underwriter_node
 from config.logger import setup_logger
 from config import telemetry
@@ -24,7 +24,9 @@ def build_finsight_graph():
     Constructs and compiles the FinSight multi-agent workflow graph.
     
     Flow:
-    [Start] -> Extractor -> (Risk Analyst || Macro Reviewer) -> Underwriter -> [END]
+    [Start] -> (Extractor || News)
+    Extractor -> (Risk Analyst || Filing Search); (Filing Search + News) -> Macro Reviewer
+    (Risk Analyst + Macro Reviewer) -> Underwriter -> [END]
     """
     logger.info("Initializing FinSight multi-agent StateGraph...")
     
@@ -33,7 +35,8 @@ def build_finsight_graph():
     
     # 2. Register Nodes (Agents)
     for name, fn in [("extractor", extractor_node), ("risk_analyst", risk_analyst_node),
-                     ("macro_reviewer", macro_reviewer_node), ("underwriter", underwriter_node)]:
+                     ("macro_reviewer", macro_reviewer_node), ("underwriter", underwriter_node),
+                     ("news", news_node), ("filing_search", filing_search_node)]:
         workflow.add_node(name, _timed(name, fn))
     
     # 3. Define Entry Point
@@ -43,7 +46,10 @@ def build_finsight_graph():
     # Risk and macro read only ticker/tenant_id and write disjoint keys, so they run in parallel;
     # underwriter waits for both
     workflow.add_edge("extractor", "risk_analyst")
-    workflow.add_edge("extractor", "macro_reviewer")
+    # News needs only the ticker, so it overlaps the (cold: ~30 s) ingest; macro waits for both inputs
+    workflow.add_edge(START, "news")
+    workflow.add_edge("extractor", "filing_search")
+    workflow.add_edge(["filing_search", "news"], "macro_reviewer")
     workflow.add_edge("risk_analyst", "underwriter")
     workflow.add_edge("macro_reviewer", "underwriter")
     workflow.add_edge("underwriter", END)
