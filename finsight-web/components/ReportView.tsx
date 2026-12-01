@@ -45,11 +45,11 @@ export default function ReportView() {
     } catch {}
   }, []);
 
-  const run = useCallback(() => {
+  const run = useCallback((fresh = false) => {
     let live = true;
     setRunning(true);
     setError(null);
-    analyze(ticker)
+    analyze(ticker, fresh)
       .then((r) => {
         saveReport(r);
         if (live) setReport(getReport(ticker) ?? r);
@@ -120,7 +120,7 @@ export default function ReportView() {
             {report.company_overview && <p className="mt-2 max-w-3xl text-sm text-ink-2">{report.company_overview}</p>}
           </div>
           <div className="flex flex-wrap gap-2">
-            <button className={btn} onClick={run} title="Runs the full pipeline again (~2 min)">
+            <button className={btn} onClick={() => run(true)} title="Runs the full pipeline again (~2 min)">
               <RefreshCw size={14} aria-hidden /> Re-run
             </button>
             <button

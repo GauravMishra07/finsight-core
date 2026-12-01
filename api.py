@@ -37,6 +37,7 @@ TICKER = r"^[A-Za-z0-9 .&'\-]+$"
 
 class AnalyzeRequest(BaseModel):
     ticker: str = Field(min_length=1, max_length=80, pattern=TICKER)
+    fresh: bool = False  # the Re-run button: skip the report cache and run every agent again
 
 class ChatTurn(BaseModel):
     role: Literal["user", "assistant"]  # no client-supplied system messages
@@ -123,7 +124,7 @@ def generate_memo(request: AnalyzeRequest):
                 key = (request.ticker.strip().upper(), edgar_client.get_latest_10k_filing(request.ticker)[1].accession_no)
             except Exception:
                 key = None  # unknown ticker etc.: the pipeline reports it properly below
-            cached = key and _report_cache.get(key)
+            cached = key and not request.fresh and _report_cache.get(key)
             if cached:
                 rt.end(outputs={"cached": True})
                 return {**cached, "cached": True, "telemetry": _log_telemetry("analyze_cached", request.ticker, run)}

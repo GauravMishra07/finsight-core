@@ -75,6 +75,28 @@ def test_analyze_allows_one_run_at_a_time():
         api._analyze_slot.release()
 
 
+def test_rerun_skips_report_cache():
+    calls, real_graph, real_latest = [], api.finsight_graph, api.edgar_client.get_latest_10k_filing
+
+    class Graph:
+        def invoke(self, state, config=None):
+            calls.append(1)
+            return {**state, "tenant_id": "MSFT__1", "filing_chunks_indexed": True, "final_memo": "memo", "errors": []}
+
+    api._report_cache.clear()
+    api.finsight_graph = Graph()
+    api.edgar_client.get_latest_10k_filing = lambda t: (None, type("F", (), {"accession_no": "1"}))
+    try:
+        assert client.post("/api/v1/analyze", json={"ticker": "MSFT"}).json().get("cached") is None
+        assert client.post("/api/v1/analyze", json={"ticker": "MSFT"}).json()["cached"] is True
+        assert len(calls) == 1
+        r = client.post("/api/v1/analyze", json={"ticker": "MSFT", "fresh": True}).json()
+        assert len(calls) == 2 and r.get("cached") is None  # Re-run ran the pipeline again
+    finally:
+        api.finsight_graph, api.edgar_client.get_latest_10k_filing = real_graph, real_latest
+        api._report_cache.clear()
+
+
 def test_ttl_cache_expires_and_evicts():
     c = TTLCache(maxsize=2, ttl=0.05)
     c.set("a", 1); c.set("b", 2); c.get("a"); c.set("c", 3)
