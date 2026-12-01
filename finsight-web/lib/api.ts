@@ -42,7 +42,7 @@ export function analyze(ticker: string, fresh = false): Promise<Report> {
   let p = inFlight.get(key);
   if (!p) {
     p = call<Report>(`${BASE}/analyze`, { method: "POST", body: JSON.stringify({ ticker: key, fresh }) }, 180_000)
-      .then((r) => ({ ...r, ticker: key }))
+      .then((r) => ({ ...r, ticker: (r.ticker || key).toUpperCase() })) // a company name comes back as its ticker
       .finally(() => inFlight.delete(key));
     inFlight.set(key, p);
   }

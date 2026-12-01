@@ -97,6 +97,26 @@ def test_rerun_skips_report_cache():
         api._report_cache.clear()
 
 
+def test_company_name_runs_under_its_ticker():
+    states, real_graph, real_latest = [], api.finsight_graph, api.edgar_client.get_latest_10k_filing
+
+    class Graph:
+        def invoke(self, state, config=None):
+            states.append(state)
+            return {**state, "tenant_id": "JPM__1", "filing_chunks_indexed": True, "final_memo": "memo", "errors": []}
+
+    api._report_cache.clear()
+    api.finsight_graph = Graph()
+    api.edgar_client.get_latest_10k_filing = lambda t: (type("C", (), {"tickers": ["JPM"]}), type("F", (), {"accession_no": "1"}))
+    try:
+        assert client.post("/api/v1/analyze", json={"ticker": "JP MORGAN CHASE"}).json()["ticker"] == "JPM"
+        assert states[0]["ticker"] == "JPM"  # so the extractor's namespace is JPM__{accession}
+        assert client.post("/api/v1/analyze", json={"ticker": "JPM"}).json()["cached"] is True  # same cache entry
+    finally:
+        api.finsight_graph, api.edgar_client.get_latest_10k_filing = real_graph, real_latest
+        api._report_cache.clear()
+
+
 def test_ttl_cache_expires_and_evicts():
     c = TTLCache(maxsize=2, ttl=0.05)
     c.set("a", 1); c.set("b", 2); c.get("a"); c.set("c", 3)

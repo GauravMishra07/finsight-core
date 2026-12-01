@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { AlertTriangle, ArrowLeft, Check, Copy, Download, MessagesSquare, Printer, RefreshCw } from "lucide-react";
 import AnalysisProgress from "./AnalysisProgress";
@@ -25,6 +25,7 @@ const btn = "flex items-center gap-1.5 rounded-md border border-line bg-surface 
 
 export default function ReportView() {
   const ticker = (useSearchParams().get("t") ?? "").trim().toUpperCase();
+  const router = useRouter();
   const [report, setReport] = useState<Report | null>(null);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -53,12 +54,15 @@ export default function ReportView() {
     analyze(ticker, fresh)
       .then((r) => {
         saveReport(r);
-        if (live) setReport(getReport(ticker) ?? r);
+        if (!live) return;
+        setReport(getReport(r.ticker) ?? r);
+        // "JP MORGAN CHASE" -> ?t=JPM, so a reload opens the saved report instead of running again
+        if (r.ticker !== ticker) router.replace(`/report?t=${encodeURIComponent(r.ticker)}`);
       })
       .catch((e) => live && setError((e as Error).message))
       .finally(() => live && setRunning(false));
     return () => { live = false; };
-  }, [ticker]);
+  }, [ticker, router]);
 
   useEffect(() => {
     if (!ticker) return;

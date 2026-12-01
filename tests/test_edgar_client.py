@@ -7,7 +7,8 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src.mcp.tools.edgar_client import EdgarDataClient
 
 TICKERS = {"0": {"cik_str": 1, "ticker": "AAA", "title": "Alpha Corp"},
-           "1": {"cik_str": 2, "ticker": "BBB", "title": "Beta Holdings Inc"}}
+           "1": {"cik_str": 2, "ticker": "BBB", "title": "Beta Holdings Inc"},
+           "2": {"cik_str": 3, "ticker": "JPM", "title": "JPMORGAN CHASE & CO"}}
 
 
 def _client(submissions):
@@ -26,6 +27,14 @@ def test_lookup_and_name_fallback():
     assert c.resolve_company("aaa").cik == 1
     assert c.resolve_company("beta hold").cik == 2     # name prefix
     assert c.resolve_company("holdings").cik == 2      # name substring
+    assert c.resolve_company("JP MORGAN CHASE").cik == 3  # spacing and punctuation ignored
+    assert c.resolve_company("jpmorgan chase & co.").cik == 3
+    for bad in ("&", "zzz corp"):                      # punctuation alone must not match everything
+        try:
+            c.resolve_company(bad)
+            assert False, bad
+        except ValueError:
+            pass
     try:
         c.lookup_ticker("beta")                        # exact only
         assert False
