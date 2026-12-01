@@ -8,12 +8,13 @@ import Competitors from "./Competitors";
 import Copilot, { CHAT_DEFAULT } from "./Copilot";
 import Dashboard from "./Dashboard";
 import Markdown from "./Markdown";
+import RunDetails from "./RunDetails";
 import VerdictBadge from "./VerdictBadge";
 import { analyze, getSample } from "@/lib/api";
 import { getReport, saveReport } from "@/lib/store";
 import { verdictFromMemo, type Report } from "@/lib/finance";
 
-const TABS = ["Dashboard", "Memo", "Macro & risk", "Competitors", "Pipeline & R&D"] as const;
+const TABS = ["Dashboard", "Memo", "Macro & risk", "Competitors", "Pipeline & R&D", "Run details"] as const;
 type Tab = (typeof TABS)[number];
 
 const CHAT_KEY = "finsight:chatWidth";
@@ -176,6 +177,7 @@ export default function ReportView() {
             <Competitors ticker={ticker} metrics={report.financial_metrics ?? {}} competitors={report.competitors} fallback={report.competitor_analysis} />
           )}
           {tab === "Pipeline & R&D" && <Panel title="Upcoming projects and R&D">{report.upcoming_projects}</Panel>}
+          {tab === "Run details" && <RunDetails t={report.telemetry} cached={report.cached} />}
         </div>
       </main>
 

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Landmark } from "lucide-react";
+import { Gauge, Landmark } from "lucide-react";
 import ServerStatus from "@/components/ServerStatus";
 import ThemeToggle from "@/components/ThemeToggle";
 import "./globals.css";
@@ -32,6 +32,10 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
               <span className="hidden text-sm font-normal text-muted sm:inline">Credit Underwriting Copilot</span>
             </Link>
             <div className="flex items-center gap-2">
+              <Link href="/bench" className="flex items-center gap-1.5 text-sm text-muted hover:text-ink">
+                <Gauge size={16} className="sm:hidden" aria-hidden />
+                <span className="max-sm:sr-only">Benchmarks</span>
+              </Link>
               <ServerStatus />
               <ThemeToggle />
             </div>
