@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-01T08:26:02.434019+00:00",
+ "generated": "2026-12-01T18:31:19.556589+00:00",
  "free_tpd": 200000,
  "headline": {},
  "arms": {
@@ -118,6 +118,152 @@
       "mean": 22212
      }
     },
+    "memos": [
+     {
+      "ticker": "MSFT",
+      "run": 0,
+      "total_ms": 36201,
+      "nodes": {
+       "extractor": 2703,
+       "risk_analyst": 9656,
+       "macro_reviewer": 29348,
+       "underwriter": 3728
+      },
+      "new_filing": false
+     },
+     {
+      "ticker": "AAPL",
+      "run": 0,
+      "total_ms": 27097,
+      "nodes": {
+       "extractor": 2108,
+       "risk_analyst": 6650,
+       "macro_reviewer": 21090,
+       "underwriter": 3890
+      },
+      "new_filing": false
+     },
+     {
+      "ticker": "NVDA",
+      "run": 0,
+      "total_ms": 41633,
+      "nodes": {
+       "extractor": 1894,
+       "risk_analyst": 7199,
+       "macro_reviewer": 34097,
+       "underwriter": 5627
+      },
+      "new_filing": false
+     },
+     {
+      "ticker": "TSLA",
+      "run": 0,
+      "total_ms": 37649,
+      "nodes": {
+       "extractor": 2931,
+       "risk_analyst": 11052,
+       "macro_reviewer": 30221,
+       "underwriter": 4488
+      },
+      "new_filing": false
+     },
+     {
+      "ticker": "KO",
+      "run": 0,
+      "total_ms": 31184,
+      "nodes": {
+       "extractor": 2031,
+       "risk_analyst": 7804,
+       "macro_reviewer": 25250,
+       "underwriter": 3892
+      },
+      "new_filing": false
+     },
+     {
+      "ticker": "JPM",
+      "run": 0,
+      "total_ms": 71128,
+      "nodes": {
+       "extractor": 40176,
+       "risk_analyst": 7328,
+       "macro_reviewer": 27219,
+       "underwriter": 3723
+      },
+      "new_filing": true
+     },
+     {
+      "ticker": "MSFT",
+      "run": 1,
+      "total_ms": 35546,
+      "nodes": {
+       "extractor": 1691,
+       "risk_analyst": 8703,
+       "macro_reviewer": 30205,
+       "underwriter": 3638
+      },
+      "new_filing": false
+     },
+     {
+      "ticker": "AAPL",
+      "run": 1,
+      "total_ms": 27845,
+      "nodes": {
+       "extractor": 1869,
+       "risk_analyst": 7210,
+       "macro_reviewer": 21458,
+       "underwriter": 4504
+      },
+      "new_filing": false
+     },
+     {
+      "ticker": "NVDA",
+      "run": 1,
+      "total_ms": 35189,
+      "nodes": {
+       "extractor": 1466,
+       "risk_analyst": 7353,
+       "macro_reviewer": 29841,
+       "underwriter": 3868
+      },
+      "new_filing": false
+     },
+     {
+      "ticker": "TSLA",
+      "run": 1,
+      "total_ms": 35958,
+      "nodes": {
+       "extractor": 2053,
+       "risk_analyst": 9829,
+       "macro_reviewer": 29485,
+       "underwriter": 4406
+      },
+      "new_filing": false
+     },
+     {
+      "ticker": "KO",
+      "run": 1,
+      "total_ms": 28519,
+      "nodes": {
+       "extractor": 2773,
+       "risk_analyst": 8217,
+       "macro_reviewer": 21436,
+       "underwriter": 4297
+      },
+      "new_filing": false
+     },
+     {
+      "ticker": "JPM",
+      "run": 1,
+      "total_ms": 43259,
+      "nodes": {
+       "extractor": 2143,
+       "risk_analyst": 2596,
+       "macro_reviewer": 37331,
+       "underwriter": 3768
+      },
+      "new_filing": false
+     }
+    ],
     "nodes_ms": {
      "extractor": {
       "n": 12,

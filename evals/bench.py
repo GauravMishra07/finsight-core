@@ -130,6 +130,10 @@ def _arm_summary(rows):
                          for k in sorted({k for t in tel for k in t["steps"]})},
         }
         if kind == "memo":
+            # one small row per memo so the site can list them and show averages that add up
+            s["memos"] = [{"ticker": r["ticker"], "run": r["run"], "total_ms": r["telemetry"]["total_ms"],
+                           "nodes": r["telemetry"]["nodes"], "new_filing": "chunk" in r["telemetry"]["steps"]}
+                          for r in ok]
             s["nodes_ms"] = {k: _dist([t["nodes"][k] for t in tel if k in t["nodes"]])
                              for k in ("extractor", "risk_analyst", "macro_reviewer", "underwriter")}
             s["cost_by_node"] = {k: statistics.fmean(sum(c["cost"] for c in t["llm"] if c["node"] == k) for t in tel)
