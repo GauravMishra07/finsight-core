@@ -14,6 +14,7 @@ from config.settings import settings
 from config.logger import setup_logger
 from config.llm import chat
 from config.telemetry import pmap, step
+from config.cache import TTLCache
 import re
 from bs4 import BeautifulSoup
 
@@ -36,7 +37,9 @@ METRICS = [
 ]
 
 _session = requests.Session()
-_cache: dict = {}  # cik -> metrics_dict (in memory, tiny)
+# cik -> XBRL metrics, for the analysed company and its peers (peers repeat across runs). XBRL only changes when
+# the company files; Market Cap is never cached. Re-run (fresh) skips the lookup but refreshes the entry.
+_cache = TTLCache(maxsize=128, ttl=6 * 3600)
 
 SEC_GAP = 0.12  # SEC fair access allows 10 requests/s; the parallel XBRL and peer fetches share this pace
 _sec_lock = threading.Lock()
@@ -252,12 +255,13 @@ def _metrics_from_filing_pages(ticker: str) -> dict:
         "Stockholders Equity": {"value": _fmt(equity), "source": src_bs, "history": []},
     }
 
-def _get_metrics(ticker: str) -> dict:
+def _get_metrics(ticker: str, fresh: bool = False) -> dict:
     company = edgar_client.resolve_company(ticker)
     cik = int(company.cik)
     symbol = (getattr(company, "tickers", None) or [None])[0]
-    if cik in _cache:
-        return {**_cache[cik], "Market Cap": _market_cap(cik, symbol)}
+    cached = None if fresh else _cache.get(cik)
+    if cached:
+        return {**cached, "Market Cap": _market_cap(cik, symbol)}
 
     out = _xbrl_metrics(cik)
 
@@ -270,12 +274,12 @@ def _get_metrics(ticker: str) -> dict:
             logger.exception("Filing-page fallback failed")
 
     if any(m["value"] != "N/A" for m in out.values()):
-        _cache[cik] = out
+        _cache.set(cik, out)
     return {**out, "Market Cap": _market_cap(cik, symbol)}
 
 
 @step("peer_metrics")
-def peer_metrics(ticker: str):
+def peer_metrics(ticker: str, fresh: bool = False):
     """(SEC name, XBRL metrics) for a competitor, or None. No filing-page fallback (too heavy per peer).
     Exact ticker lookup only: the fuzzy name search can return the wrong company."""
     try:
@@ -283,9 +287,10 @@ def peer_metrics(ticker: str):
         cik = int(company.cik)
     except Exception:
         return None
-    m = _cache.get(cik) or _xbrl_metrics(cik)
+    m = (None if fresh else _cache.get(cik)) or _xbrl_metrics(cik)
     if not any(v["history"] for v in m.values()):
         return None
+    _cache.set(cik, m)
     return company.name, {**m, "Market Cap": _market_cap(cik, ticker.strip().upper())}
 
 
@@ -326,7 +331,7 @@ def risk_analyst_node(state: AgentState) -> dict:
 
     metrics_dict = {}
     try:
-        metrics_dict = _get_metrics(ticker)
+        metrics_dict = _get_metrics(ticker, bool(state.get("fresh")))
         if all(m["value"] == "N/A" for m in metrics_dict.values()):
             logger.warning("No structured XBRL financials found.")
     except Exception:

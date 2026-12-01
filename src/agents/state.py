@@ -5,6 +5,7 @@ import operator
 class AgentState(TypedDict):
     tenant_id: str
     ticker: str
+    fresh: bool  # Re-run: skip the XBRL caches (the filing embeddings are keyed by accession)
     
     raw_filing_text: Optional[str]
     filing_chunks_indexed: bool

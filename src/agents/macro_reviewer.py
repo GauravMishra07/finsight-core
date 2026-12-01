@@ -75,7 +75,7 @@ def _as_text(v, default):
 MAX_PEERS = 4  # each peer costs ~4-8 small SEC requests
 
 
-def _competitors(raw) -> list:
+def _competitors(raw, fresh: bool = False) -> list:
     """LLM competitor objects -> [{name, ticker, threat, overlap, note, sec_name?, metrics?}].
     Up to MAX_PEERS listed peers get XBRL numbers. Never raises."""
     rows = []
@@ -95,7 +95,7 @@ def _competitors(raw) -> list:
         })
     def fetch(t):
         try:
-            return peer_metrics(t)
+            return peer_metrics(t, fresh)
         except Exception:
             logger.exception(f"Peer metrics failed for {t}")
             return None
@@ -186,7 +186,7 @@ def macro_reviewer_node(state: AgentState) -> dict:
         if not isinstance(raw, dict):
             raw = {}
 
-        competitors = _competitors(raw.get("competitors"))
+        competitors = _competitors(raw.get("competitors"), bool(state.get("fresh")))
         return {
             "company_overview": _as_text(raw.get("company_overview"), None),
             "macro_analysis": _as_text(raw.get("macro_analysis"), "Not available."),
