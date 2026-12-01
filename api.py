@@ -37,7 +37,7 @@ TICKER = r"^[A-Za-z0-9 .&'\-]+$"
 
 class AnalyzeRequest(BaseModel):
     ticker: str = Field(min_length=1, max_length=80, pattern=TICKER)
-    fresh: bool = False  # the Re-run button: skip the report cache and run every agent again
+    fresh: bool = False  # the Re-run button: skip the report cache, re-embed the latest 10-K, run every agent again
 
 class ChatTurn(BaseModel):
     role: Literal["user", "assistant"]  # no client-supplied system messages
@@ -93,11 +93,12 @@ def _log_telemetry(endpoint: str, ticker: str, run) -> dict:
         "rate_limit_wait_ms": t["rate_limit_wait_ms"]}))
     return t
 
-def initial_state(ticker: str) -> dict:
+def initial_state(ticker: str, fresh: bool = False) -> dict:
     """Pipeline input; also used by evals/run_evals.py."""
     return {
         "tenant_id": f"tenant_{ticker.lower()}_api",
         "ticker": ticker,
+        "fresh": fresh,
         "raw_filing_text": None,
         "filing_chunks_indexed": False,
         "financial_metrics": {},
@@ -130,7 +131,7 @@ def generate_memo(request: AnalyzeRequest):
                 return {**cached, "cached": True, "telemetry": _log_telemetry("analyze_cached", request.ticker, run)}
 
             # Run LangGraph pipeline
-            final_state = finsight_graph.invoke(initial_state(request.ticker), config={"run_name": "memo_pipeline"})
+            final_state = finsight_graph.invoke(initial_state(request.ticker, request.fresh), config={"run_name": "memo_pipeline"})
             final_state["telemetry"] = _log_telemetry("analyze", request.ticker, run)
             rt.end(outputs={"cached": False, "tenant_id": final_state.get("tenant_id"),
                             "errors": final_state.get("errors"), "cost_usd": final_state["telemetry"]["cost_usd"]})

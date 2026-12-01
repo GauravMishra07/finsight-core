@@ -5,6 +5,7 @@ import operator
 class AgentState(TypedDict):
     tenant_id: str
     ticker: str
+    fresh: bool  # Re-run: re-embed the filing even when it is already indexed
     
     raw_filing_text: Optional[str]
     filing_chunks_indexed: bool

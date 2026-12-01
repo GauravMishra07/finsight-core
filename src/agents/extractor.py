@@ -38,8 +38,9 @@ def extractor_node(state: AgentState) -> dict:
     namespace = f"{ticker.upper()}__{accession}"
     document_id = f"{ticker.upper()}_{accession}"
 
-    # 2. Cache hit: this exact filing is already embedded
-    if vector_store.has_document(namespace, document_id):
+    # 2. Cache hit: this exact filing is already embedded. Re-run skips this and overwrites the same chunk IDs.
+    # shortcut: a re-embed that yields fewer chunks leaves the old tail; delete by ID prefix if the chunker changes.
+    if not state.get("fresh") and vector_store.has_document(namespace, document_id):
         logger.info(f"[Extractor Agent] Cache hit for {namespace}. Skipping download and embedding.")
         return {"tenant_id": namespace, "filing_chunks_indexed": True}
 

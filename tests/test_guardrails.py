@@ -80,7 +80,7 @@ def test_rerun_skips_report_cache():
 
     class Graph:
         def invoke(self, state, config=None):
-            calls.append(1)
+            calls.append(state["fresh"])
             return {**state, "tenant_id": "MSFT__1", "filing_chunks_indexed": True, "final_memo": "memo", "errors": []}
 
     api._report_cache.clear()
@@ -91,7 +91,7 @@ def test_rerun_skips_report_cache():
         assert client.post("/api/v1/analyze", json={"ticker": "MSFT"}).json()["cached"] is True
         assert len(calls) == 1
         r = client.post("/api/v1/analyze", json={"ticker": "MSFT", "fresh": True}).json()
-        assert len(calls) == 2 and r.get("cached") is None  # Re-run ran the pipeline again
+        assert calls == [False, True] and r.get("cached") is None  # Re-run ran the pipeline again, re-embedding
     finally:
         api.finsight_graph, api.edgar_client.get_latest_10k_filing = real_graph, real_latest
         api._report_cache.clear()
