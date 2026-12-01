@@ -8,7 +8,7 @@ from src.agents import macro_reviewer as mr
 
 
 def test_competitors_normalises_llm_output():
-    real, mr.peer_metrics = mr.peer_metrics, lambda t: ("WALT DISNEY CO", {"Revenue": {"history": [1]}}) if t == "DIS" else None
+    real, mr.peer_metrics = mr.peer_metrics, lambda t, fresh=False: ("WALT DISNEY CO", {"Revenue": {"history": [1]}}) if t == "DIS" else None
     try:
         _check()
     finally:
@@ -34,7 +34,33 @@ def test_competitor_text_is_markdown_bullets():
     assert mr._competitor_text([]) == "No competitor data found."
 
 
+def test_peer_metrics_cached_and_rerun_refetches():
+    from types import SimpleNamespace
+    from src.agents import risk_analyst as ra
+    fetches = []
+    stubs = {"_xbrl_metrics": lambda cik: fetches.append(cik) or {"Revenue": {"value": "$1", "history": [1]}},
+             "_market_cap": lambda cik, sym: {"value": "$9"}}
+    saved = {k: getattr(ra, k) for k in stubs}
+    real_lookup = ra.edgar_client.lookup_ticker
+    ra.edgar_client.lookup_ticker = lambda t: SimpleNamespace(cik=42, name="PEER CO")
+    for k, v in stubs.items():
+        setattr(ra, k, v)
+    ra._cache.clear()
+    try:
+        assert ra.peer_metrics("PEER")[1]["Market Cap"] == {"value": "$9"}
+        ra.peer_metrics("PEER")
+        assert fetches == [42]  # second run served from the cache
+        ra.peer_metrics("PEER", fresh=True)
+        assert fetches == [42, 42]  # Re-run went back to SEC
+    finally:
+        ra.edgar_client.lookup_ticker = real_lookup
+        for k, v in saved.items():
+            setattr(ra, k, v)
+        ra._cache.clear()
+
+
 if __name__ == "__main__":
     test_competitors_normalises_llm_output()
     test_competitor_text_is_markdown_bullets()
+    test_peer_metrics_cached_and_rerun_refetches()
     print("ok")
