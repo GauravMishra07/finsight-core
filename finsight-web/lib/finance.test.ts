@@ -1,7 +1,7 @@
 // Run: node --test lib/finance.test.ts   (Node >= 22.18 strips the types)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { byYear, cagr, latest, parseMoney, peerRow, ratios, trend, verdictFromMemo, yoy, type Metrics } from "./finance.ts";
+import { apportion, byYear, cagr, latest, parseMoney, peerRow, ratios, trend, verdictFromMemo, yoy, type Metrics } from "./finance.ts";
 
 test("parseMoney handles Python's formats", () => {
   assert.equal(parseMoney("$1,234"), 1234);
@@ -87,4 +87,13 @@ test("EBITDA margin per year and in peer rows; market cap reads the live value",
   assert.equal(p.ebitdaMargin, 0.25);
   assert.equal(p.mcap, 1000);
   assert.equal(peerRow("Y", "Y", {}).mcap, null); // old cached reports have neither field
+});
+
+test("apportion makes rounded parts add up to the rounded total", () => {
+  // 3 x 3.33 s shown in tenths would be 3.3 + 3.3 + 3.3 = 9.9, not 10.0
+  assert.deepEqual(apportion([33.3, 33.3, 33.4], 100), [33, 33, 34]);
+  const parts = apportion([2.26, 2.26, 2.26, 2.22], 9);
+  assert.equal(parts.reduce((a, b) => a + b, 0), 9);
+  assert.equal(apportion([60, 60], 100).reduce((a, b) => a + b, 0), 100); // overlapping parts are scaled down
+  assert.deepEqual(apportion([], 0), []);
 });

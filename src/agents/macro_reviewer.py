@@ -12,7 +12,7 @@ from src.mcp.tools.edgar_client import edgar_client
 from src.agents.risk_analyst import peer_metrics
 from config.settings import settings
 from config.logger import setup_logger
-from config.telemetry import pmap, step
+from config.telemetry import pmap, span, step
 
 logger = setup_logger(__name__)
 
@@ -101,7 +101,9 @@ def _competitors(raw, fresh: bool = False) -> list:
             return None
 
     peers = [r for r in rows if r["ticker"]][:MAX_PEERS]
-    for r, hit in zip(peers, pmap(fetch, [r["ticker"] for r in peers])):
+    with span("macro.peer_data"):  # wall clock; the per-peer steps run in parallel
+        hits = pmap(fetch, [r["ticker"] for r in peers])
+    for r, hit in zip(peers, hits):
         if hit:
             r["sec_name"], r["metrics"] = hit
     return rows
