@@ -85,6 +85,35 @@ def test_step_records_span_and_hides_big_inputs():
                                                                                      "t": "<400 chars>"}
 
 
+def test_pmap_keeps_order_and_telemetry_context():
+    @telemetry.step("work")
+    def work(x):
+        time.sleep(0.02)
+        return x * 2
+
+    run = telemetry.start_run()
+    telemetry.current_node.set("macro_reviewer")
+    assert telemetry.pmap(work, range(6)) == [0, 2, 4, 6, 8, 10]
+    assert telemetry.summary(run)["steps"]["work"]["count"] == 6  # spans from worker threads reached the run
+    telemetry.current_node.set("api")
+
+
+def test_sec_requests_are_paced_across_threads():
+    from src.agents import risk_analyst as ra
+
+    starts, real = [], ra._session.get
+    ra._session.get = lambda url, **kw: starts.append(time.monotonic())
+    try:
+        telemetry.pmap(lambda i: ra._get("https://data.sec.gov/x"), range(8), workers=8)
+        telemetry.pmap(lambda i: ra._get("https://query1.finance.yahoo.com/x"), range(4), workers=4)
+    finally:
+        ra._session.get = real
+    sec = sorted(starts[:8])
+    gaps = [b - a for a, b in zip(sec, sec[1:])]
+    assert min(gaps) >= ra.SEC_GAP * 0.9, gaps  # never faster than SEC's 10 req/s
+    assert len(starts) == 12
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
