@@ -37,7 +37,7 @@ Changing these shapes means updating `finsight-web/lib/finance.ts` (types) and `
 
 ## Free-tier memory rules (backend OOM is the main production risk)
 - No local ML models or torch: embeddings use Pinecone's hosted inference.
-- Filing text is capped at `MAX_CHARS` (480k) and embedded in batches of 50, with `del` + `gc.collect()`. Don't load whole filings into lists of objects.
+- Filing text is capped at `MAX_CHARS` (480k) and embedded in batches of 96 (Pinecone's per-request max), 3 batches in flight via `pmap` (batch 0 last, after the rest), then `gc.collect()`. Don't load whole filings into lists of objects.
 - Run one uvicorn worker; each extra worker duplicates memory.
 - Don't return large blobs from the API.
 - Frontend side: cache reports in localStorage (last 5, `lib/store.ts`), dedupe in-flight analyze calls (`lib/api.ts`), and never auto-trigger a re-run.
@@ -62,7 +62,7 @@ npm run lint && npm run build
 
 ## Evals (`evals/`, excluded from the Render image)
 `python -m evals.run_evals --suite memo|chat|retrieval|all [--no-judge] [--no-upload]`; offline checks: `python -m evals.test_metrics`. Deps in `evals/requirements-eval.txt` (never add ragas/openai to `requirements.txt`). See README "Evals".
-- Judge defaults to free `qwen/qwen3.8-27b` on Groq + Pinecone embeddings (`EVAL_JUDGE=gemini` → free `gemini-3.8-flash` with `GEMINI_API_KEY`; `EVAL_JUDGE=openai` → `gpt-4o-mini`; `JUDGE_MODEL` overrides); LangSmith upload only when `LANGSMITH_API_KEY` is set. `config/llm.py:chat` is `@traceable` (no-op unless `LANGSMITH_TRACING=true`).
+- Judge defaults to free `qwen/qwen3.8-27b` on Groq + Pinecone embeddings (`EVAL_JUDGE=gemini` → free `gemini-3.8-flash` with `GEMINI_API_KEY`; `EVAL_JUDGE=openai` → `gpt-4o-mini`; `JUDGE_MODEL` overrides); LangSmith upload only when `LANGSMITH_API_KEY` is set. `config/llm.py:chat` is `@traceable` (no-op unless `LANGSMITH_TRACING=true`). Each request is one LangSmith root (`telemetry.request_trace`: `analyze` wraps the `memo_pipeline` graph run, `chat` lives in `answer_question`), tagged with the endpoint + ticker and metadata `env` (prod when `RENDER` is set); every `@step` nests under it. `tests/__init__.py` turns tracing off.
 - Pipeline outputs are cached in `evals/.cache/{TICKER}.json`; `--fresh` re-runs them.
 - `golden.json` is pinned to a filing accession per ticker; the runner warns when a newer 10-K exists, so refresh the references then.
 - The pipeline state carries `evidence` (the macro reviewer's SEC excerpts + news) for evals; `api.py` pops it before responding. `api.answer_question` is shared by `/chat` and the chat eval, so prompt changes are evaluated as shipped.

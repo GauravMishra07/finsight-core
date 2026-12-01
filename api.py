@@ -117,32 +117,36 @@ def generate_memo(request: AnalyzeRequest):
         raise HTTPException(status_code=429, detail="Another analysis is running. Please try again in a minute.")
     run = telemetry.start_run()
     try:
-        # Cheap submissions lookup: the same 10-K and a recent run means we can reuse the report.
-        try:
-            key = (request.ticker.strip().upper(), edgar_client.get_latest_10k_filing(request.ticker)[1].accession_no)
-        except Exception:
-            key = None  # unknown ticker etc.: the pipeline reports it properly below
-        cached = key and _report_cache.get(key)
-        if cached:
-            return {**cached, "cached": True, "telemetry": _log_telemetry("analyze_cached", request.ticker, run)}
+        with telemetry.request_trace("analyze", request.ticker) as rt:
+            # Cheap submissions lookup: the same 10-K and a recent run means we can reuse the report.
+            try:
+                key = (request.ticker.strip().upper(), edgar_client.get_latest_10k_filing(request.ticker)[1].accession_no)
+            except Exception:
+                key = None  # unknown ticker etc.: the pipeline reports it properly below
+            cached = key and _report_cache.get(key)
+            if cached:
+                rt.end(outputs={"cached": True})
+                return {**cached, "cached": True, "telemetry": _log_telemetry("analyze_cached", request.ticker, run)}
 
-        # Run LangGraph pipeline
-        final_state = finsight_graph.invoke(initial_state(request.ticker))
-        final_state["telemetry"] = _log_telemetry("analyze", request.ticker, run)
+            # Run LangGraph pipeline
+            final_state = finsight_graph.invoke(initial_state(request.ticker), config={"run_name": "memo_pipeline"})
+            final_state["telemetry"] = _log_telemetry("analyze", request.ticker, run)
+            rt.end(outputs={"cached": False, "tenant_id": final_state.get("tenant_id"),
+                            "errors": final_state.get("errors"), "cost_usd": final_state["telemetry"]["cost_usd"]})
 
-        if not final_state.get("filing_chunks_indexed"):
-            raise HTTPException(
-                status_code=502,
-                detail=f"Could not ingest the SEC filing: {final_state.get('errors')}",
-            )
-        if not final_state.get("final_memo"):
-            logger.error(f"No memo for {request.ticker}: {final_state.get('errors')}")
-            raise HTTPException(status_code=500, detail="The memo could not be generated. Please try again.")
-        final_state.pop("raw_filing_text", None)  # ~50 KB the UI never uses
-        final_state.pop("evidence", None)  # eval-only context, ~20 KB
-        if key and not final_state.get("errors"):  # never cache a degraded report; a retry may fix it
-            _report_cache.set(key, final_state)
-        return final_state # includes "errors" so the UI can show them as warnings
+            if not final_state.get("filing_chunks_indexed"):
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Could not ingest the SEC filing: {final_state.get('errors')}",
+                )
+            if not final_state.get("final_memo"):
+                logger.error(f"No memo for {request.ticker}: {final_state.get('errors')}")
+                raise HTTPException(status_code=500, detail="The memo could not be generated. Please try again.")
+            final_state.pop("raw_filing_text", None)  # ~50 KB the UI never uses
+            final_state.pop("evidence", None)  # eval-only context, ~20 KB
+            if key and not final_state.get("errors"):  # never cache a degraded report; a retry may fix it
+                _report_cache.set(key, final_state)
+            return final_state # includes "errors" so the UI can show them as warnings
 
     except HTTPException:
         raise
@@ -154,6 +158,14 @@ def generate_memo(request: AnalyzeRequest):
 
 def answer_question(request: ChatRequest) -> tuple[str, list[str]]:
     """(answer, contexts the model saw). Shared by the chat endpoint and evals/run_evals.py."""
+    with telemetry.request_trace("chat", request.ticker, question=request.user_query, tenant_id=request.tenant_id,
+                                 history_turns=len(request.chat_history)) as rt:
+        answer, contexts = _answer(request)
+        rt.end(outputs={"answer": answer})
+        return answer, contexts
+
+
+def _answer(request: ChatRequest) -> tuple[str, list[str]]:
     # 1. Search Pinecone
     query_emb = embedder.embed_query(request.user_query)
     matches = vector_store.search(

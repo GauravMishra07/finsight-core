@@ -33,6 +33,7 @@ class Filing(NamedTuple):
     cik: int
 
 
+@step("parse.strip_html")
 def _strip_html(html: str) -> str:
     html = re.sub(r"(?is)<(script|style).*?>.*?</\1>", " ", html)
     text = re.sub(r"(?s)<[^>]+>", " ", html)
@@ -114,9 +115,13 @@ class EdgarDataClient:
         logger.warning(f"No 10-K filings found for {company.name}")
         return company, None
 
+    @step("sec.download")
+    def _download(self, url: str) -> str:
+        return self._get(url).text
+
     def _filing_text(self, filing: Filing) -> str:
         url = ARCHIVE_URL.format(cik=filing.cik, acc=filing.accession_no.replace("-", ""), doc=filing.primary_doc)
-        raw = self._get(url).text
+        raw = self._download(url)
         text = _strip_html(raw)
         del raw
         return text

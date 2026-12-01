@@ -1,5 +1,6 @@
 # config/telemetry.py
 # Per-request latency, token and cost collector. Feeds the API response, evals/bench.py and LangSmith.
+import os
 import time
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -7,7 +8,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
 from functools import wraps
 
-from langsmith import traceable
+from langsmith import trace, traceable
 
 # shortcut: list prices hand-copied from console.groq.com/docs/models (Dec 2026); update when Groq changes them.
 # $ per 1M tokens: (input, output). Groq bills cached input tokens at 50% (gpt-oss models only).
@@ -99,6 +100,14 @@ def step(name: str, run_type: str = "tool"):
                 return traced(*a, **kw)
         return wrapper
     return deco
+
+
+def request_trace(name: str, ticker: str, **inputs):
+    """One LangSmith root per request so every step nests under it. Filter in the UI by tag (analyze/chat,
+    the ticker) or metadata env (prod on Render, local otherwise). Call .end(outputs=...) on the yielded run."""
+    t = ticker.strip().upper()
+    return trace(name, "chain", inputs={"ticker": t, **inputs}, tags=[name, t],
+                 metadata={"ticker": t, "env": "prod" if os.getenv("RENDER") else "local"})
 
 
 def pmap(fn, items, workers: int = 4) -> list:
