@@ -1,0 +1,174 @@
+{
+ "generated": "2026-12-01T08:26:02.434019+00:00",
+ "free_tpd": 200000,
+ "headline": {},
+ "arms": {
+  "before": {
+   "memo": {
+    "n": 12,
+    "failed": 0,
+    "dates": [
+     "2026-12-01"
+    ],
+    "shas": [
+     "db7af63"
+    ],
+    "latency_ms": {
+     "n": 12,
+     "p50": 35546,
+     "p95": 71128,
+     "max": 71128,
+     "mean": 37601
+    },
+    "cost_usd": {
+     "mean": 0.004715833333333333,
+     "p95": 0.005508
+    },
+    "tokens": {
+     "input": 6716,
+     "cached": 213,
+     "output": 3570
+    },
+    "fallback_rate": 0.0,
+    "rate_limit_wait_share": 0.0,
+    "per_day_on_free_quota": 19,
+    "steps_ms": {
+     "chunk": {
+      "n": 1,
+      "p50": 80,
+      "p95": 80,
+      "max": 80,
+      "mean": 80
+     },
+     "market_cap": {
+      "n": 12,
+      "p50": 4922,
+      "p95": 6107,
+      "max": 6107,
+      "mean": 5044
+     },
+     "news.ddg": {
+      "n": 12,
+      "p50": 839,
+      "p95": 4003,
+      "max": 4003,
+      "mean": 1330
+     },
+     "peer_metrics": {
+      "n": 12,
+      "p50": 22543,
+      "p95": 27743,
+      "max": 27743,
+      "mean": 21274
+     },
+     "pinecone.cache_check": {
+      "n": 12,
+      "p50": 1483,
+      "p95": 1770,
+      "max": 1770,
+      "mean": 1507
+     },
+     "pinecone.embed_docs": {
+      "n": 1,
+      "p50": 16645,
+      "p95": 16645,
+      "max": 16645,
+      "mean": 16645
+     },
+     "pinecone.embed_query": {
+      "n": 12,
+      "p50": 660,
+      "p95": 934,
+      "max": 934,
+      "mean": 648
+     },
+     "pinecone.search": {
+      "n": 12,
+      "p50": 522,
+      "p95": 614,
+      "max": 614,
+      "mean": 540
+     },
+     "pinecone.upsert": {
+      "n": 1,
+      "p50": 19843,
+      "p95": 19843,
+      "max": 19843,
+      "mean": 19843
+     },
+     "sec.filing_text": {
+      "n": 1,
+      "p50": 446,
+      "p95": 446,
+      "max": 446,
+      "mean": 446
+     },
+     "sec.latest_10k": {
+      "n": 12,
+      "p50": 385,
+      "p95": 1380,
+      "max": 1380,
+      "mean": 648
+     },
+     "sec.xbrl_concept": {
+      "n": 12,
+      "p50": 22014,
+      "p95": 27828,
+      "max": 27828,
+      "mean": 22212
+     }
+    },
+    "nodes_ms": {
+     "extractor": {
+      "n": 12,
+      "p50": 2053,
+      "p95": 40176,
+      "max": 40176,
+      "mean": 5320
+     },
+     "risk_analyst": {
+      "n": 12,
+      "p50": 7353,
+      "p95": 11052,
+      "max": 11052,
+      "mean": 7800
+     },
+     "macro_reviewer": {
+      "n": 12,
+      "p50": 29348,
+      "p95": 37331,
+      "max": 37331,
+      "mean": 28082
+     },
+     "underwriter": {
+      "n": 12,
+      "p50": 3890,
+      "p95": 5627,
+      "max": 5627,
+      "mean": 4152
+     }
+    },
+    "cost_by_node": {
+     "risk_analyst": 0.00084375,
+     "macro_reviewer": 0.001990333333333333,
+     "underwriter": 0.00188175
+    },
+    "latency_ms_cold": {
+     "n": 6,
+     "p50": 36201,
+     "p95": 71128,
+     "max": 71128,
+     "mean": 40815
+    },
+    "latency_ms_warm": {
+     "n": 6,
+     "p50": 35189,
+     "p95": 43259,
+     "max": 43259,
+     "mean": 34386
+    }
+   }
+  },
+  "after": {}
+ }
+}
