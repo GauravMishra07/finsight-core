@@ -8,7 +8,7 @@ from src.rag.chunker import chunker
 from src.rag.embedder import embedder
 from src.rag.vector_store import vector_store
 from config.logger import setup_logger
-from config.telemetry import pmap
+from config.telemetry import pmap, span
 
 logger = setup_logger(__name__)
 
@@ -74,8 +74,9 @@ def extractor_node(state: AgentState) -> dict:
 
         # Batch 0 only after every other batch is in, so chunk_0 is written LAST (the cache check relies on this)
         starts = list(range(0, total, BATCH_SIZE))
-        pmap(index_batch, starts[1:], workers=INGEST_WORKERS)
-        index_batch(0)
+        with span("ingest.embed_and_store"):  # wall clock; the per-batch embed/upsert steps overlap and add up to more
+            pmap(index_batch, starts[1:], workers=INGEST_WORKERS)
+            index_batch(0)
         gc.collect()
 
         logger.info("[Extractor Agent] Extraction and indexing complete.")

@@ -4,6 +4,36 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { axis, Tip } from "./Dashboard";
 import type { Telemetry } from "@/lib/finance";
 
+function IngestSection({ t }: { t: Telemetry }) {
+  const st = (k: string) => t.steps[k]?.ms;
+  if (st("pinecone.cache_check") === undefined) return null;
+  const embed = st("ingest.embed_and_store");
+  const batches = t.steps["pinecone.upsert"]?.count;
+  return (
+    <section className="rounded-lg border border-line bg-surface p-4">
+      <h3 className="font-semibold">10-K processing</h3>
+      {st("chunk") === undefined ? (
+        <p className="mt-1 text-sm text-ink-2">
+          This 10-K was already stored in Pinecone, so download, chunking and embedding were skipped. Checking took {secs(st("pinecone.cache_check")!)}.
+        </p>
+      ) : (
+        <>
+          <p className="text-xs text-muted">First time this 10-K was seen, so it was downloaded, split into chunks and embedded.</p>
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <Stat label="Download" value={secs(st("sec.filing_text") ?? 0)} sub="Full filing from SEC" />
+            <Stat label="Chunking" value={secs(st("chunk")!)} sub="Clean HTML and split into passages" />
+            <Stat
+              label="Embedding and storing"
+              value={embed === undefined ? "—" : secs(embed)}
+              sub={`${batches ? `${batches} batches of up to 96 chunks, ` : ""}3 at a time, into Pinecone`}
+            />
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 // The graph's three supersteps (src/agents/graph.py): agents in one round run side by side.
 const ROUNDS: [string, string][] = [
   ["extractor", "Round 1"], ["news", "Round 1"],
@@ -13,6 +43,26 @@ const ROUNDS: [string, string][] = [
 const NAMES: Record<string, string> = {
   extractor: "Filing ingest", news: "News", risk_analyst: "Risk analyst", macro_reviewer: "Macro reviewer", underwriter: "Underwriter",
 };
+
+// Plain-English names for the @step timers. Steps nested inside these (sec.download, parse.*, the per-batch
+// pinecone.embed_docs/upsert, embed_query/search inside filing_search) are left out so nothing is counted twice.
+const STEPS: [string, [string, string, string][]][] = [
+  ["Filing ingest", [
+    ["sec.latest_10k", "Find the latest 10-K", "Asks SEC which annual report is the newest."],
+    ["pinecone.cache_check", "Check if already processed", "If this 10-K is already stored in Pinecone, download, chunking and embedding are skipped."],
+    ["sec.filing_text", "Download the 10-K", "Fetches the full filing from SEC."],
+    ["chunk", "Split into chunks", "Cleans the HTML and cuts the text into short overlapping passages."],
+    ["ingest.embed_and_store", "Embed and store", "Turns every chunk into a vector and saves it in Pinecone."],
+    ["filing_search", "Search the filing", "Finds the 15 passages about strategy, competitors and risks for the macro reviewer."],
+  ]],
+  ["News", [["news.ddg", "Fetch news", "Recent headlines from DuckDuckGo."]]],
+  ["Risk analyst", [
+    ["sec.xbrl_concept", "Financial figures from SEC", "Revenue, debt, cash and so on, one SEC request per figure (includes the competitors' figures)."],
+    ["market_cap", "Market cap", "Shares outstanding from SEC multiplied by the latest share price."],
+    ["sec.filing_pages", "Backup: read statement pages", "Used only when SEC's structured data is missing."],
+  ]],
+  ["Macro reviewer", [["peer_metrics", "Competitor financials", "The same figures for up to 4 competitors."]]],
+];
 
 export const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 const usd = (n: number) => `$${n.toFixed(4)}`;
@@ -37,7 +87,10 @@ export default function RunDetails({ t, cached }: { t?: Telemetry; cached?: bool
     );
   }
   const rows = ROUNDS.filter(([k]) => k in t.nodes).map(([k, round]) => ({ name: NAMES[k], round, ms: t.nodes[k] }));
-  const steps = Object.entries(t.steps).sort((a, b) => b[1].ms - a[1].ms);
+  const groups = STEPS.map(([agent, defs]) => [
+    agent,
+    defs.filter(([k]) => t.steps[k]).map(([key, name, what]) => ({ key, name, what, ...t.steps[key] })),
+  ] as const).filter(([, items]) => items.length);
 
   return (
     <div className="space-y-4">
@@ -115,15 +168,37 @@ export default function RunDetails({ t, cached }: { t?: Telemetry; cached?: bool
         </section>
       )}
 
-      {!!steps.length && (
-        <details className="rounded-lg border border-line bg-surface p-4 text-sm">
-          <summary className="cursor-pointer font-semibold">All measured steps</summary>
-          <p className="mt-1 text-xs text-muted">Steps nest inside agents and overlap across parallel branches, so they don&apos;t add up to the total.</p>
-          <table className="num mt-2 w-full text-left text-xs">
-            <thead className="text-muted"><tr><th className="py-1 pr-3 font-medium">Step</th><th className="py-1 pr-3 font-medium">Calls</th><th className="py-1 pr-3 font-medium">Time</th></tr></thead>
-            <tbody>{steps.map(([k, v]) => <tr key={k} className="border-t border-line"><td className="py-1 pr-3">{k}</td><td className="py-1 pr-3">{v.count}</td><td className="py-1 pr-3">{secs(v.ms)}</td></tr>)}</tbody>
-          </table>
-        </details>
+      <IngestSection t={t} />
+
+      {!!groups.length && (
+        <section className="rounded-lg border border-line bg-surface p-4">
+          <h3 className="font-semibold">What each agent did</h3>
+          <p className="text-xs text-muted">The individual tasks inside each agent and how long they took.</p>
+          <div className="mt-3 space-y-4">
+            {groups.map(([agent, items]) => (
+              <div key={agent}>
+                <div className="text-xs font-semibold uppercase tracking-wide text-muted">{agent}</div>
+                <ul className="mt-1 divide-y divide-line">
+                  {items.map(({ key, name, what, ms, count }) => (
+                    <li key={key} className="flex items-baseline justify-between gap-4 py-2 text-sm">
+                      <div>
+                        <div>{name}</div>
+                        <div className="text-xs text-muted">{what}</div>
+                      </div>
+                      <div className="num shrink-0 text-right">
+                        {secs(ms)}
+                        {count > 1 && <div className="text-xs text-muted">{count} requests, added up</div>}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+          <p className="mt-3 text-xs text-muted">
+            &ldquo;Added up&rdquo; means the requests ran at the same time, so their combined time can be longer than the agent actually took.
+          </p>
+        </section>
       )}
     </div>
   );
