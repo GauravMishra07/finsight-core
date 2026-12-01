@@ -1,35 +1,129 @@
 "use client";
 import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
-import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { axis, Tip } from "@/components/Dashboard";
+import { ArrowLeft, Database } from "lucide-react";
 import { secs, Stat } from "@/components/RunDetails";
+import { apportion } from "@/lib/finance";
 import summary from "@/public/bench/summary.json";
 
 // Written by `python -m evals.bench --summarize`; rebuild the site to publish new numbers.
-type Dist = { n: number; p50: number | null; p95: number | null; max: number | null; mean: number | null };
+type MemoRow = { ticker: string; run: number; total_ms: number; nodes: Record<string, number>; new_filing: boolean };
 type Memo = {
-  n: number; failed: number; dates: string[]; shas: string[];
-  latency_ms: Dist; latency_ms_cold?: Dist; latency_ms_warm?: Dist;
-  cost_usd: { mean: number; p95: number | null };
+  n: number; dates: string[];
+  cost_usd: { mean: number };
   tokens: { input: number; cached: number; output: number };
-  fallback_rate: number; rate_limit_wait_share: number; per_day_on_free_quota: number | null;
-  nodes_ms?: Record<string, Dist>;
-  steps_ms?: Record<string, Dist>;
+  per_day_on_free_quota: number | null;
+  memos?: MemoRow[];
 };
-const S = summary as unknown as { generated: string; headline: Record<string, number>; arms: Record<string, { memo?: Memo }> };
+const S = summary as unknown as { generated: string; arms: Record<string, { memo?: Memo }> };
 
-const ARMS = (["before", "after"] as const).filter((a) => S.arms[a]?.memo);
-const COLOR = { before: "var(--s1)", after: "var(--s2)" };
-const LABEL = { before: "Baseline", after: "After speed work" };
-const AGENTS: [string, string][] = [["extractor", "Filing ingest"], ["risk_analyst", "Risk analyst"], ["macro_reviewer", "Macro reviewer"], ["underwriter", "Underwriter"]];
-const s = (ms: number | null | undefined) => (ms == null ? "—" : secs(ms));
-const change = (v: number) => `${v > 0 ? "+" : ""}${(v * 100).toFixed(0)}%`;
+const ARMS = (["before", "after"] as const).filter((a) => S.arms[a]?.memo?.memos?.length);
+const LABEL = { before: "Before the speed work", after: "After the speed work" };
+const AGENTS: [string, string][] = [
+  ["extractor", "Filing ingest"], ["news", "News"], ["risk_analyst", "Risk analyst"], ["macro_reviewer", "Macro reviewer"], ["underwriter", "Underwriter"],
+];
+
+const ten = (ms: number) => Math.round(ms / 100);
+const s10 = (t: number) => `${(t / 10).toFixed(1)} s`;
+const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / (xs.length || 1);
+const n = (r: MemoRow, k: string) => r.nodes[k] ?? 0;
+
+function ArmSection({ m }: { m: Memo }) {
+  const rows = m.memos!;
+  const avg = ten(mean(rows.map((r) => r.total_ms)));
+  const companies = new Set(rows.map((r) => r.ticker)).size;
+  const agents = AGENTS.filter(([k]) => rows.some((r) => k in r.nodes));
+  const newFiling = rows.filter((r) => r.new_filing);
+
+  // The graph runs in rounds; agents in one round run side by side, so a round lasts as long as its slower agent.
+  // Averaging each round over the memos gives parts that add up to the average total.
+  const parts: [string, string | undefined, number][] = [
+    ["Round 1: Filing ingest" + (agents.some(([k]) => k === "news") ? " and News, side by side" : ""), undefined,
+      mean(rows.map((r) => Math.max(n(r, "extractor"), n(r, "news"))))],
+    ["Round 2: Risk analyst and Macro reviewer, side by side", "Lasts as long as the slower of the two", mean(rows.map((r) => Math.max(n(r, "risk_analyst"), n(r, "macro_reviewer"))))],
+    ["Round 3: Underwriter writes the memo", undefined, mean(rows.map((r) => n(r, "underwriter")))],
+  ];
+  const named = parts.reduce((a, p) => a + p[2], 0);
+  const all = [...parts, ["Other", "Finding the latest 10-K before the agents start, and handing results between rounds", Math.max(0, mean(rows.map((r) => r.total_ms)) - named)] as [string, string, number]];
+  const shown = apportion(all.map((p) => p[2] / 100), avg);
+
+  return (
+    <>
+      <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Stat label="Average memo time" value={s10(avg)} sub={`Fastest ${secs(Math.min(...rows.map((r) => r.total_ms)))}, slowest ${secs(Math.max(...rows.map((r) => r.total_ms)))}`} />
+        <Stat label="Average cost per memo" value={`$${m.cost_usd.mean.toFixed(4)}`} sub="At Groq list price (we use the free tier)" />
+        <Stat label="Average tokens per memo" value={(m.tokens.input + m.tokens.output).toLocaleString()} sub={`${m.tokens.input.toLocaleString()} in + ${m.tokens.output.toLocaleString()} out`} />
+        <Stat label="Memos per day on the free quota" value={m.per_day_on_free_quota?.toString() ?? "—"} sub="Groq allows 200,000 tokens a day" />
+      </div>
+
+      <section className="mt-4 rounded-lg border border-line bg-surface p-4">
+        <h3 className="font-semibold">How the average {s10(avg)} adds up</h3>
+        <table className="num mt-2 w-full text-left text-sm">
+          <tbody>
+            {all.map(([label, note], i) => (label === "Other" && !shown[i] ? null :
+              <tr key={label} className="border-t border-line first:border-t-0">
+                <td className="py-1.5 pr-3">{label}{note && <div className="text-xs text-muted">{note}</div>}</td>
+                <td className="w-20 py-1.5 text-right align-top">{s10(shown[i])}</td>
+              </tr>
+            ))}
+            <tr className="border-t-2 border-line font-semibold">
+              <td className="py-1.5 pr-3">Average memo time</td>
+              <td className="py-1.5 text-right">{s10(avg)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section className="mt-4 rounded-lg border border-line bg-surface p-4">
+        <h3 className="font-semibold">Every memo we timed</h3>
+        <p className="text-xs text-muted">
+          {companies} companies, each analysed {Math.round(rows.length / companies)} times. Risk analyst and Macro reviewer run at the same time, so a row&apos;s agent times add up to more than its total.
+        </p>
+        <div className="overflow-x-auto">
+          <table className="num mt-2 w-full whitespace-nowrap text-left text-xs">
+            <thead className="text-muted">
+              <tr>
+                {["Company", "Run", "Total", ...agents.map(([, name]) => name)].map((h) => <th key={h} className="py-1 pr-3 font-medium">{h}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <tr key={i} className="border-t border-line">
+                  <td className="py-1 pr-3">{r.ticker}</td>
+                  <td className="py-1 pr-3">{r.run === 0 ? "1st" : `${r.run + 1}${r.run === 1 ? "nd" : r.run === 2 ? "rd" : "th"}`}</td>
+                  <td className="py-1 pr-3 font-medium">{secs(r.total_ms)}</td>
+                  {agents.map(([k]) => (
+                    <td key={k} className="py-1 pr-3">
+                      {k in r.nodes ? secs(r.nodes[k]) : "—"}
+                      {k === "extractor" && r.new_filing && (
+                        <span className="ml-1 inline-flex items-center gap-0.5 text-muted"><Database size={11} aria-hidden />new 10-K</span>
+                      )}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+              <tr className="border-t-2 border-line font-semibold">
+                <td className="py-1 pr-3" colSpan={2}>Average</td>
+                <td className="py-1 pr-3">{s10(avg)}</td>
+                {agents.map(([k]) => <td key={k} className="py-1 pr-3">{secs(mean(rows.filter((r) => k in r.nodes).map((r) => r.nodes[k])))}</td>)}
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        {newFiling.length > 0 && newFiling.length < rows.length && (
+          <p className="mt-3 text-xs text-muted">
+            <Database size={11} className="mr-1 inline" aria-hidden />
+            {newFiling.length === 1 ? `Only 1 of the ${rows.length} memos` : `${newFiling.length} of the ${rows.length} memos`} had to download, chunk and embed a new 10-K
+            ({newFiling.map((r) => `${r.ticker}: filing ingest ${secs(n(r, "extractor"))}`).join(", ")}). The others found their 10-K already in Pinecone
+            (filing ingest {secs(mean(rows.filter((r) => !r.new_filing).map((r) => n(r, "extractor"))))} on average).
+          </p>
+        )}
+      </section>
+    </>
+  );
+}
 
 export default function BenchPage() {
-  const memo = (a: string) => S.arms[a].memo as Memo;
-  const rows = AGENTS.map(([k, name]) => ({ name, ...Object.fromEntries(ARMS.map((a) => [a, memo(a).nodes_ms?.[k]?.p50 ?? 0])) }));
-  const H = S.headline;
+  const avgOf = (a: string) => mean(S.arms[a].memo!.memos!.map((r) => r.total_ms));
 
   return (
     <main className="mx-auto max-w-5xl px-4 py-6">
@@ -38,89 +132,29 @@ export default function BenchPage() {
       </Link>
       <h1 className="mt-1 text-3xl font-semibold tracking-tight">Benchmarks</h1>
       <p className="mt-1 max-w-3xl text-sm text-ink-2">
-        How long a credit memo takes and what it costs, timed by running the full app many times against the live server. Updated {S.generated.slice(0, 10)}.
+        To measure speed and cost, we ran the full app end to end several times in a row against the live server and timed every memo.
+        {ARMS.length === 1 && ` These are the ${S.arms[ARMS[0]].memo!.n} memos timed on ${S.arms[ARMS[0]].memo!.dates.join(", ")}, and every number below is their average.`}
       </p>
 
       {!ARMS.length && <p className="mt-6 text-sm text-muted">No benchmark runs yet.</p>}
 
-      {ARMS.length === 1 && (
-        <p className="mt-4 max-w-3xl rounded-md border border-line bg-surface-2 px-3 py-2 text-sm">
-          These numbers are a <b>baseline</b>: {memo(ARMS[0]).n} memos timed on {memo(ARMS[0]).dates.join(", ")}, before the speed improvements.
-          The same test hasn&apos;t been repeated since, so there is nothing to compare yet. When it is, this page shows both side by side.
-        </p>
-      )}
-
-      {!!H.p50_latency_change && (
-        <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <Stat label="Typical memo time, change" value={change(H.p50_latency_change)} />
-          <Stat label="Slowest 5%, change" value={change(H.p95_latency_change)} />
-          <Stat label="Cost per memo, change" value={change(H.cost_per_memo_change)} />
+      {ARMS.length === 2 && (
+        <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Stat label="Average memo time" value={`${secs(avgOf("before"))} → ${secs(avgOf("after"))}`} sub="Before → after the speed work" />
+          <Stat
+            label="Average cost per memo"
+            value={`$${S.arms.before.memo!.cost_usd.mean.toFixed(4)} → $${S.arms.after.memo!.cost_usd.mean.toFixed(4)}`}
+            sub="Before → after the speed work"
+          />
         </div>
       )}
 
-      {ARMS.map((a) => {
-        const m = memo(a);
-        return (
-          <section key={a} className="mt-6">
-            <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-muted">
-              <span className="size-2.5 rounded-sm" style={{ background: COLOR[a] }} aria-hidden />
-              {LABEL[a]} · {m.n} memos · code version {m.shas.join(", ")}
-            </h2>
-            <div className="mt-2 grid grid-cols-2 gap-3 md:grid-cols-4">
-              <Stat label="Typical memo time" value={s(m.latency_ms.p50)} sub={`Slowest 5%: ${s(m.latency_ms.p95)}`} />
-              <Stat label="First run of a company" value={s(m.latency_ms_cold?.p50)} sub={`Repeat run: ${s(m.latency_ms_warm?.p50)}`} />
-              <Stat label="Cost per memo" value={`$${m.cost_usd.mean.toFixed(4)}`} sub={`${m.tokens.input.toLocaleString()} in · ${m.tokens.output.toLocaleString()} out tokens`} />
-              <Stat label="Memos per day on free quota" value={m.per_day_on_free_quota?.toString() ?? "—"} sub={`Backup model used in ${(m.fallback_rate * 100).toFixed(0)}% of memos`} />
-            </div>
-            {m.steps_ms?.chunk && (
-              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <Stat label="10-K chunking" value={s(m.steps_ms.chunk.p50)} sub={`First-time runs only (${m.steps_ms.chunk.n} measured)`} />
-                {m.steps_ms["ingest.embed_and_store"] ? (
-                  <Stat label="Embedding and storing" value={s(m.steps_ms["ingest.embed_and_store"].p50)} sub="Real elapsed time, 3 batches at a time" />
-                ) : (
-                  <>
-                    <Stat label="Embedding" value={s(m.steps_ms["pinecone.embed_docs"]?.p50)} sub="All batches added up; they run 3 at a time, so the real wait is shorter" />
-                    <Stat label="Storing in Pinecone" value={s(m.steps_ms["pinecone.upsert"]?.p50)} sub="All batches added up, same as above" />
-                  </>
-                )}
-              </div>
-            )}
-          </section>
-        );
-      })}
-
-      {!!ARMS.length && (
-        <section className="mt-6 rounded-lg border border-line bg-surface p-4">
-          <h3 className="font-semibold">Typical time per agent</h3>
-          <p className="text-xs text-muted">Risk analyst and macro reviewer run in parallel, so the bars don&apos;t add up to the total.</p>
-          <div className="mt-3 h-72">
-            <ResponsiveContainer>
-              <BarChart data={rows} layout="vertical" margin={{ left: 8, right: 16 }} barGap={2}>
-                <CartesianGrid horizontal={false} stroke="var(--line)" />
-                <XAxis type="number" {...axis} tickFormatter={(v: number) => `${v / 1000}s`} />
-                <YAxis type="category" dataKey="name" {...axis} width={110} />
-                <Tooltip cursor={{ fill: "var(--surface-2)" }} content={<Tip fmt={secs} head={(l) => l} />} />
-                {ARMS.length > 1 && <Legend formatter={(v: string) => <span style={{ color: "var(--ink-2)", fontSize: 12 }}>{v}</span>} />}
-                {ARMS.map((a) => <Bar key={a} dataKey={a} name={LABEL[a]} fill={COLOR[a]} radius={[0, 4, 4, 0]} maxBarSize={20} isAnimationActive={false} />)}
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-          <details className="mt-2 text-sm">
-            <summary className="cursor-pointer text-xs text-muted">View data</summary>
-            <table className="num mt-2 w-full text-left text-xs">
-              <thead className="text-muted"><tr><th className="py-1 pr-3 font-medium">Agent</th>{ARMS.map((a) => <th key={a} className="py-1 pr-3 font-medium">{LABEL[a]} (typical)</th>)}</tr></thead>
-              <tbody>
-                {rows.map((r) => (
-                  <tr key={r.name} className="border-t border-line">
-                    <td className="py-1 pr-3">{r.name}</td>
-                    {ARMS.map((a) => <td key={a} className="py-1 pr-3">{s((r as Record<string, number | string>)[a] as number)}</td>)}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </details>
+      {ARMS.map((a) => (
+        <section key={a} className="mt-6">
+          {ARMS.length > 1 && <h2 className="text-sm font-semibold uppercase tracking-wide text-muted">{LABEL[a]}</h2>}
+          <ArmSection m={S.arms[a].memo!} />
         </section>
-      )}
+      ))}
     </main>
   );
 }
