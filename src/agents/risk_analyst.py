@@ -13,7 +13,6 @@ from config.logger import setup_logger
 from config.llm import chat
 import re
 from bs4 import BeautifulSoup
-from edgar import Company
 
 logger = setup_logger(__name__)
 
@@ -256,7 +255,7 @@ def peer_metrics(ticker: str):
     """(SEC name, XBRL metrics) for a competitor, or None. No filing-page fallback (too heavy per peer).
     Exact ticker lookup only: the fuzzy name search can return the wrong company."""
     try:
-        company = Company(ticker.strip().upper())
+        company = edgar_client.lookup_ticker(ticker)
         cik = int(company.cik)
     except Exception:
         return None

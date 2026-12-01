@@ -28,7 +28,7 @@ extractor → (risk_analyst ∥ macro_reviewer) → underwriter
 The quantitative and qualitative agents run **in parallel**, then the underwriter combines their results.
 
 ### 1. 📥 Extractor Agent (Data Ingestion & RAG Prep)
-* Resolves the company and its latest 10-K from SEC EDGAR using `edgartools`.
+* Resolves the company and its latest 10-K from SEC EDGAR via direct SEC JSON endpoints (no edgartools, to save ~100 MB RAM).
 * Strips HTML into clean text with `BeautifulSoup` and splits it into chunks.
 * Embeds the chunks with Pinecone hosted inference (`multilingual-e5-large`, 1024-dim), so no ML model runs on the server.
 * Upserts in batches into a per-filing **Pinecone** namespace (`{TICKER}__{accession}`). Already-indexed filings are reused, not re-embedded.
@@ -55,7 +55,7 @@ The quantitative and qualitative agents run **in parallel**, then the underwrite
 * **LLM Engine:** [Groq](https://groq.com/): `openai/gpt-oss-120b`, falling back to `qwen/qwen3.8-27b` then `openai/gpt-oss-20b` on rate limits
 * **Vector Database:** [Pinecone](https://www.pinecone.io/) (Serverless)
 * **Embeddings:** Pinecone hosted inference (`multilingual-e5-large`)
-* **Financial Data Engine:** SEC `edgartools` + SEC XBRL API
+* **Financial Data Engine:** SEC EDGAR JSON + SEC XBRL API
 * **Real-Time Search:** `ddgs` (DuckDuckGo)
 
 **Frontend:**
