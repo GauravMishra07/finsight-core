@@ -29,7 +29,9 @@ export type LlmCall = {
 export type Telemetry = {
   total_ms: number;
   nodes: Record<string, number>;
+  node_start_ms?: Record<string, number>; // absent on reports measured before the timeline existed
   steps: Record<string, { count: number; ms: number }>;
+  node_steps?: Record<string, Record<string, { count: number; ms: number }>>;
   llm: LlmCall[];
   tokens: { input: number; cached: number; output: number };
   cost_usd: number;
@@ -173,3 +175,15 @@ const compact = new Intl.NumberFormat("en-US", { style: "currency", currency: "U
 export const usd = (n: number | null) => (n === null ? "N/A" : compact.format(n));
 export const pct = (n: number | null, digits = 1) => (n === null ? "N/A" : `${(n * 100).toFixed(digits)}%`);
 export const fmtRatio = (r: Ratio) => (r.value === null ? "N/A" : r.unit === "x" ? `${r.value.toFixed(2)}x` : pct(r.value));
+
+/** Rounds parts to whole units so they sum exactly to `total` (largest remainder). Shown numbers then always add up.
+ *  Parts are scaled down first if they exceed the total. */
+export function apportion(parts: number[], total: number): number[] {
+  const sum = parts.reduce((a, b) => a + b, 0);
+  const scaled = sum > total && sum > 0 ? parts.map((p) => (p * total) / sum) : parts;
+  const out = scaled.map(Math.floor);
+  let left = total - out.reduce((a, b) => a + b, 0);
+  const order = scaled.map((p, i) => [p - Math.floor(p), i]).sort((a, b) => b[0] - a[0]);
+  for (let k = 0; left > 0 && order.length; k = (k + 1) % order.length, left--) out[order[k][1]]++;
+  return out;
+}

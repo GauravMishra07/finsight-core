@@ -71,6 +71,9 @@ def test_parallel_nodes_share_one_run():
     assert set(s["nodes"]) == {"extractor", "risk_analyst", "macro_reviewer", "underwriter"}, s["nodes"]
     assert sorted(c["node"] for c in s["llm"]) == ["extractor", "macro_reviewer", "risk_analyst", "underwriter"]
     assert telemetry.current_node.get() == "api"  # node names don't leak into the caller's context
+    # timeline + per-agent steps: the UI's breakdown must add up to each agent's time
+    assert s["node_start_ms"]["extractor"] <= s["node_start_ms"]["risk_analyst"] <= s["node_start_ms"]["underwriter"]
+    assert s["node_start_ms"]["underwriter"] + s["nodes"]["underwriter"] <= s["total_ms"] + 1
 
 
 def test_step_records_span_and_hides_big_inputs():
@@ -94,7 +97,9 @@ def test_pmap_keeps_order_and_telemetry_context():
     run = telemetry.start_run()
     telemetry.current_node.set("macro_reviewer")
     assert telemetry.pmap(work, range(6)) == [0, 2, 4, 6, 8, 10]
-    assert telemetry.summary(run)["steps"]["work"]["count"] == 6  # spans from worker threads reached the run
+    s = telemetry.summary(run)
+    assert s["steps"]["work"]["count"] == 6  # spans from worker threads reached the run
+    assert s["node_steps"]["macro_reviewer"]["work"]["count"] == 6  # and kept the agent they ran under
     telemetry.current_node.set("api")
 
 

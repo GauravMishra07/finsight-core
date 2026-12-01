@@ -13,7 +13,7 @@ from src.mcp.tools.edgar_client import edgar_client
 from config.settings import settings
 from config.logger import setup_logger
 from config.llm import chat
-from config.telemetry import pmap, step
+from config.telemetry import pmap, span, step
 from config.cache import TTLCache
 import re
 from bs4 import BeautifulSoup
@@ -331,7 +331,8 @@ def risk_analyst_node(state: AgentState) -> dict:
 
     metrics_dict = {}
     try:
-        metrics_dict = _get_metrics(ticker, bool(state.get("fresh")))
+        with span("risk.sec_data"):  # wall clock for the parallel XBRL requests + market cap
+            metrics_dict = _get_metrics(ticker, bool(state.get("fresh")))
         if all(m["value"] == "N/A" for m in metrics_dict.values()):
             logger.warning("No structured XBRL financials found.")
     except Exception:

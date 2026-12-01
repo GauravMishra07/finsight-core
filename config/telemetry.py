@@ -28,7 +28,8 @@ class Run:
         self.t0 = time.perf_counter()
         self.lock = threading.Lock()
         self.nodes: dict[str, float] = {}
-        self.steps: list[tuple[str, float]] = []
+        self.node_start: dict[str, float] = {}  # ms from request start, so the UI can draw a timeline
+        self.steps: list[tuple[str, float, str]] = []  # (name, ms, agent that ran it)
         self.llm: list[dict] = []
 
 
@@ -67,8 +68,9 @@ def span(name: str, node: bool = False):
             with run.lock:
                 if node:
                     run.nodes[name] = ms
+                    run.node_start[name] = (t - run.t0) * 1000
                 else:
-                    run.steps.append((name, ms))
+                    run.steps.append((name, ms, current_node.get()))
 
 
 def _short(v):
@@ -127,15 +129,21 @@ def summary(run: Run | None = None) -> dict:
     if not run:
         return {}
     steps: dict[str, dict] = {}
-    for name, ms in run.steps:
-        s = steps.setdefault(name, {"count": 0, "ms": 0.0})
-        s["count"] += 1
-        s["ms"] += ms
+    node_steps: dict[str, dict[str, dict]] = {}
+    for name, ms, node in run.steps:
+        for s in (steps.setdefault(name, {"count": 0, "ms": 0.0}),
+                  node_steps.setdefault(node, {}).setdefault(name, {"count": 0, "ms": 0.0})):
+            s["count"] += 1
+            s["ms"] += ms
     llm = [dict(c, ms=round(c["ms"]), cost=round(c["cost"], 6)) for c in run.llm]
     return {
         "total_ms": round((time.perf_counter() - run.t0) * 1000),
         "nodes": {k: round(v) for k, v in run.nodes.items()},
+        "node_start_ms": {k: round(v) for k, v in run.node_start.items()},
         "steps": {k: {"count": v["count"], "ms": round(v["ms"])} for k, v in steps.items()},
+        # same steps split by the agent that ran them ("api" = before the graph), for per-agent breakdowns
+        "node_steps": {n: {k: {"count": v["count"], "ms": round(v["ms"])} for k, v in d.items()}
+                       for n, d in node_steps.items()},
         "llm": llm,
         "tokens": {
             "input": sum(c["input"] for c in llm),
