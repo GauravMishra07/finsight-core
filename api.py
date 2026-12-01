@@ -16,6 +16,7 @@ from src.rag.vector_store import vector_store
 from config.settings import settings
 from config.llm import chat
 from config.logger import setup_logger
+from config import telemetry
 
 logger = setup_logger(__name__)
 
@@ -45,6 +46,15 @@ def health():
     """Cheap ping the frontend uses to wake Render's free tier."""
     return {"status": "ok"}
 
+def _log_telemetry(endpoint: str, ticker: str, run) -> dict:
+    """One structured log line per request (greppable in Render logs); returns the summary for the response."""
+    t = telemetry.summary(run)
+    logger.info("telemetry " + json.dumps({
+        "endpoint": endpoint, "ticker": ticker, "total_ms": t["total_ms"], "nodes": t["nodes"],
+        "cost_usd": t["cost_usd"], "tokens": t["tokens"], "fallbacks": t["fallbacks"],
+        "rate_limit_wait_ms": t["rate_limit_wait_ms"]}))
+    return t
+
 def initial_state(ticker: str) -> dict:
     """Pipeline input; also used by evals/run_evals.py."""
     return {
@@ -66,9 +76,11 @@ def initial_state(ticker: str) -> dict:
 @app.post("/api/v1/analyze")
 def generate_memo(request: AnalyzeRequest):
     """Triggers the LangGraph multi-agent pipeline."""
+    run = telemetry.start_run()
     try:
         # Run LangGraph pipeline
         final_state = finsight_graph.invoke(initial_state(request.ticker))
+        final_state["telemetry"] = _log_telemetry("analyze", request.ticker, run)
 
         if not final_state.get("filing_chunks_indexed"):
             raise HTTPException(
@@ -137,9 +149,10 @@ def answer_question(request: ChatRequest) -> tuple[str, list[str]]:
 @app.post("/api/v1/chat")
 async def chat_assistant(request: ChatRequest):
     """Handles RAG-based follow-up questions."""
+    run = telemetry.start_run()
     try:
         answer, _ = answer_question(request)
-        return {"answer": answer}
+        return {"answer": answer, "telemetry": _log_telemetry("chat", request.ticker, run)}
     except HTTPException:
         raise
     except Exception as e:

@@ -2,8 +2,9 @@
 import time
 
 from groq import BadRequestError, Groq, RateLimitError
-from langsmith import traceable
+from langsmith import get_current_run_tree, traceable
 
+from config import telemetry
 from config.logger import setup_logger
 from config.settings import settings
 
@@ -23,18 +24,48 @@ def _retry_after(e: RateLimitError) -> float:
         return MAX_WAIT
 
 
+def _record(response, model: str, ms: float, attempts: int, wait_ms: float):
+    """Token usage + list-price cost to the request's telemetry and the LangSmith run."""
+    usage = getattr(response, "usage", None)
+    if usage is None:  # stubbed responses in tests
+        return
+    details = getattr(usage, "prompt_tokens_details", None)
+    cached = getattr(details, "cached_tokens", None) or 0
+    actual = getattr(response, "model", None) or model
+    in_cost, out_cost = telemetry.cost(actual, usage.prompt_tokens, cached, usage.completion_tokens)
+    telemetry.record_llm(
+        model=actual, input=usage.prompt_tokens, cached=cached, output=usage.completion_tokens,
+        ms=ms, queue_ms=round((usage.queue_time or 0) * 1000), attempts=attempts,
+        fallback=model != settings.default_model, wait_ms=round(wait_ms), cost=in_cost + out_cost,
+    )
+    run = get_current_run_tree()
+    if run:
+        run.set(metadata={"ls_provider": "groq", "ls_model_name": actual,
+                          "node": telemetry.current_node.get(), "fallback": model != settings.default_model},
+                usage_metadata={
+            "input_tokens": usage.prompt_tokens, "output_tokens": usage.completion_tokens,
+            "total_tokens": usage.total_tokens, "input_token_details": {"cache_read": cached},
+            "input_cost": in_cost, "output_cost": out_cost, "total_cost": in_cost + out_cost,
+        })
+
+
 @traceable(run_type="llm", name="groq_chat")  # no-op unless LANGSMITH_TRACING=true
 def chat(**kwargs):
     """client.chat.completions.create with silent model fallback on rate limits.
     If every model is rate limited, waits for the soonest reset (<= MAX_WAIT) and tries all once more."""
     models = [settings.default_model] + [m for m in FALLBACK_MODELS if m != settings.default_model]
+    attempts, wait_ms = 0, 0.0
     for attempt in range(2):
         waits, last_err = [], None
         for model in models:
             extra = {"reasoning_format": "hidden"} if model.startswith("qwen/") else {}  # keep <think> out of answers
             for json_try in range(JSON_TRIES):
+                attempts += 1
+                t = time.perf_counter()
                 try:
-                    return client.chat.completions.create(model=model, **kwargs, **extra)
+                    response = client.chat.completions.create(model=model, **kwargs, **extra)
+                    _record(response, model, (time.perf_counter() - t) * 1000, attempts, wait_ms)
+                    return response
                 except RateLimitError as e:
                     waits.append(_retry_after(e))
                     last_err = e
@@ -49,6 +80,7 @@ def chat(**kwargs):
         if attempt == 0 and waits and min(waits) <= MAX_WAIT:
             logger.warning(f"All models busy; waiting {min(waits):.0f}s for the rate limit to reset")
             time.sleep(min(waits) + 1)
+            wait_ms += (min(waits) + 1) * 1000
         else:
             break
     raise last_err

@@ -11,6 +11,7 @@ from src.mcp.tools.edgar_client import edgar_client
 from config.settings import settings
 from config.logger import setup_logger
 from config.llm import chat
+from config.telemetry import step
 import re
 from bs4 import BeautifulSoup
 
@@ -60,6 +61,7 @@ def _annual_series(rows: list, is_flow: bool) -> list:
     return [{"fy": e[:4], "end": e, "val": by_end[e]["val"]} for e in ends]
 
 
+@step("sec.xbrl_concept")
 def _fetch_concept(cik: int, tag: str, is_flow: bool) -> list:
     """Annual (10-K, full-year) USD series for one tag. Response is a few KB."""
     url = f"https://data.sec.gov/api/xbrl/companyconcept/CIK{int(cik):010d}/us-gaap/{tag}.json"
@@ -94,6 +96,7 @@ def _ebitda(cik: int) -> dict:
             "source": "Derived: SEC XBRL operating income + depreciation & amortization", "history": series}
 
 
+@step("market_cap")
 def _market_cap(cik: int, symbol: str | None) -> dict:
     """Latest SEC shares outstanding x last traded price. Not cached: the price moves."""
     out = {"value": "N/A", "source": "Shares outstanding (SEC) x last price (Yahoo Finance)", "history": []}
@@ -179,6 +182,7 @@ def _pick(rows: dict, patterns: list):
     return None
 
 
+@step("sec.filing_pages")
 def _metrics_from_filing_pages(ticker: str) -> dict:
     company, filing = edgar_client.get_latest_10k_filing(ticker)
     base = (f"https://www.sec.gov/Archives/edgar/data/{int(company.cik)}/"
@@ -251,6 +255,7 @@ def _get_metrics(ticker: str) -> dict:
     return {**out, "Market Cap": _market_cap(cik, symbol)}
 
 
+@step("peer_metrics")
 def peer_metrics(ticker: str):
     """(SEC name, XBRL metrics) for a competitor, or None. No filing-page fallback (too heavy per peer).
     Exact ticker lookup only: the fuzzy name search can return the wrong company."""

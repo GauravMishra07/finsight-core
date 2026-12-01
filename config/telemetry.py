@@ -1,0 +1,127 @@
+# config/telemetry.py
+# Per-request latency, token and cost collector. Feeds the API response, evals/bench.py and LangSmith.
+import time
+import threading
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import wraps
+
+from langsmith import traceable
+
+# shortcut: list prices hand-copied from console.groq.com/docs/models (Dec 2026); update when Groq changes them.
+# $ per 1M tokens: (input, output). Groq bills cached input tokens at 50% (gpt-oss models only).
+PRICES = {
+    "openai/gpt-oss-120b": (0.33, 0.71),
+    "openai/gpt-oss-20b": (0.17, 0.36),
+    "qwen/qwen3.8-27b": (0.80, 4.00),
+}
+CACHED_INPUT_DISCOUNT = 0.5
+
+
+class Run:
+    """Everything measured during one request. A plain object shared by reference, so
+    LangGraph's parallel branches (which run in copied contexts) all append to the same one."""
+
+    def __init__(self):
+        self.t0 = time.perf_counter()
+        self.lock = threading.Lock()
+        self.nodes: dict[str, float] = {}
+        self.steps: list[tuple[str, float]] = []
+        self.llm: list[dict] = []
+
+
+_run: ContextVar[Run | None] = ContextVar("finsight_run", default=None)
+current_node: ContextVar[str] = ContextVar("finsight_node", default="api")
+
+
+def start_run() -> Run:
+    run = Run()
+    _run.set(run)
+    return run
+
+
+def cost(model: str, prompt: int, cached: int, completion: int) -> tuple[float, float]:
+    """(input_cost, output_cost) in USD at list price; (0, 0) for unpriced models."""
+    p_in, p_out = PRICES.get(model, (0.0, 0.0))
+    input_cost = ((prompt - cached) + cached * CACHED_INPUT_DISCOUNT) * p_in / 1e6
+    return input_cost, completion * p_out / 1e6
+
+
+def record_llm(**call):
+    run = _run.get()
+    if run:
+        with run.lock:
+            run.llm.append({"node": current_node.get(), **call})
+
+
+@contextmanager
+def span(name: str, node: bool = False):
+    run, t = _run.get(), time.perf_counter()
+    try:
+        yield
+    finally:
+        if run:
+            ms = (time.perf_counter() - t) * 1000
+            with run.lock:
+                if node:
+                    run.nodes[name] = ms
+                else:
+                    run.steps.append((name, ms))
+
+
+def _short(v):
+    if isinstance(v, (int, float, bool)) or v is None:
+        return v
+    if isinstance(v, str):
+        return v if len(v) <= 300 else f"<{len(v)} chars>"
+    if isinstance(v, (list, tuple, dict)):
+        return f"<{type(v).__name__} of {len(v)}>"
+    return type(v).__name__
+
+
+def _brief(io) -> dict:
+    """Keeps traces small: embeddings, filing text and chunk lists become their sizes.
+    LangSmith passes inputs as a dict but outputs as the raw return value."""
+    if not isinstance(io, dict):
+        return {"output": _short(io)}
+    return {k: _short(v) for k, v in io.items() if k != "self"}
+
+
+def step(name: str, run_type: str = "tool"):
+    """Times a function as a pipeline step and traces it in LangSmith (no-op unless LANGSMITH_TRACING=true)."""
+    def deco(fn):
+        traced = traceable(run_type=run_type, name=name, process_inputs=_brief, process_outputs=_brief)(fn)
+
+        @wraps(fn)
+        def wrapper(*a, **kw):
+            with span(name):
+                return traced(*a, **kw)
+        return wrapper
+    return deco
+
+
+def summary(run: Run | None = None) -> dict:
+    """Compact (~2 KB) per-request report: node and step latency, LLM calls, tokens and cost."""
+    run = run or _run.get()
+    if not run:
+        return {}
+    steps: dict[str, dict] = {}
+    for name, ms in run.steps:
+        s = steps.setdefault(name, {"count": 0, "ms": 0.0})
+        s["count"] += 1
+        s["ms"] += ms
+    llm = [dict(c, ms=round(c["ms"]), cost=round(c["cost"], 6)) for c in run.llm]
+    return {
+        "total_ms": round((time.perf_counter() - run.t0) * 1000),
+        "nodes": {k: round(v) for k, v in run.nodes.items()},
+        "steps": {k: {"count": v["count"], "ms": round(v["ms"])} for k, v in steps.items()},
+        "llm": llm,
+        "tokens": {
+            "input": sum(c["input"] for c in llm),
+            "cached": sum(c["cached"] for c in llm),
+            "output": sum(c["output"] for c in llm),
+        },
+        "cost_usd": round(sum(c["cost"] for c in llm), 6),
+        "fallbacks": sum(1 for c in llm if c["fallback"]),
+        "rate_limit_wait_ms": sum(c["wait_ms"] for c in llm),
+    }

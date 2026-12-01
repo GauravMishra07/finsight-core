@@ -2,13 +2,13 @@ fastapi
 uvicorn
 pydantic
 pydantic-settings
-redis
+requests
 pinecone>=7.0.0
 #pinecone-plugin-inference
 groq
 langgraph
 langchain-core
-polars
+langsmith>=0.11
 python-multipart
 python-jose[cryptography]
 #duckduckgo-search
