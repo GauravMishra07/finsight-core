@@ -1,17 +1,35 @@
 # src/mcp/tools/edgar_client.py
+# Direct SEC client (requests only). Replaces edgartools, whose pandas/pyarrow imports cost ~100 MB of Render's 512 MB.
 import os
 import gc
 import re
 import time
-from typing import Optional
+from typing import NamedTuple, Optional
 
-from edgar import set_identity, Company, find
+import requests
+
 from config.logger import setup_logger
 
 logger = setup_logger(__name__)
 
 MAX_CHARS = 480_000      # cap to protect Render's 512 MB
 MIN_CHARS = 50_000       # real 10-Ks are far larger; rejects partial amendments
+
+TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
+SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
+ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{acc}/{doc}"
+
+
+class Company(NamedTuple):
+    name: str
+    cik: int
+    tickers: list
+
+
+class Filing(NamedTuple):
+    accession_no: str   # with dashes, e.g. 0000320193-24-000123
+    primary_doc: str
+    cik: int
 
 
 def _strip_html(html: str) -> str:
@@ -25,35 +43,51 @@ class EdgarDataClient:
 
     def __init__(self, identity: Optional[str] = None):
         """
-        SEC requires a declared identity (Name + real email).
+        SEC requires a declared identity (Name + real email) as the User-Agent.
         Set EDGAR_IDENTITY in your .env and on Render.
         """
-        identity = identity or os.environ.get(
+        self.identity = identity or os.environ.get(
             "EDGAR_IDENTITY", "FinSight Agentic RAG (admin@finsight.local)"
         )
-        try:
-            set_identity(identity)
-            logger.info(f"Initialized SEC EDGAR client with identity: {identity}")
-        except Exception as e:
-            logger.error(f"Failed to set EDGAR identity: {e}")
-            raise
+        self._session = requests.Session()
+        self._session.headers["User-Agent"] = self.identity
+        self._tickers: Optional[list] = None   # [(TICKER, cik, title)], loaded once
+        logger.info(f"Initialized SEC EDGAR client with identity: {self.identity}")
+
+    def _get(self, url: str) -> requests.Response:
+        r = self._session.get(url, timeout=30)
+        r.raise_for_status()
+        return r
+
+    def _ticker_rows(self) -> list:
+        if self._tickers is None:
+            data = self._get(TICKERS_URL).json()
+            self._tickers = [(v["ticker"].upper(), int(v["cik_str"]), v["title"]) for v in data.values()]
+            del data
+        return self._tickers
+
+    def lookup_ticker(self, ticker: str) -> Company:
+        """Exact ticker match only (used for peers, where a fuzzy name match could pick the wrong company)."""
+        t = ticker.strip().upper()
+        for sym, cik, title in self._ticker_rows():
+            if sym == t:
+                return Company(title, cik, [sym])
+        raise ValueError(f"No SEC registered company found for ticker '{t}'.")
 
     def resolve_company(self, identifier: str) -> Company:
         clean = identifier.strip()
         try:
-            company = Company(clean.upper())
-            if company and company.name:
-                return company
-        except Exception:
+            return self.lookup_ticker(clean)
+        except ValueError:
             pass
 
-        try:
-            results = find(clean)
-            if results and len(results) > 0:
-                return results[0]
-        except Exception as e:
-            logger.error(f"Error during fallback SEC search for '{clean}': {e}")
-
+        # Fallback: company name (prefix match first, then substring)
+        q = clean.lower()
+        rows = self._ticker_rows()
+        hit = next((r for r in rows if r[2].lower().startswith(q)), None) \
+            or next((r for r in rows if q in r[2].lower()), None)
+        if hit:
+            return Company(hit[2], hit[1], [hit[0]])
         raise ValueError(f"No SEC registered company found for '{clean}'.")
 
     def get_latest_10k_filing(self, ticker_or_name: str):
@@ -64,77 +98,44 @@ class EdgarDataClient:
         company = self.resolve_company(ticker_or_name)
         logger.info(f"Resolved to company: {company.name}")
 
-        filings = None
-        try:
-            filings = company.get_filings(form="10-K", amendments=False)
-        except TypeError:
-            # Older edgartools without the amendments argument
-            all_filings = company.get_filings(form="10-K")
-            originals = [f for f in all_filings if getattr(f, "form", "") == "10-K"]
-            if originals:
-                return company, originals[0]
-            filings = all_filings
-
-        if filings and len(filings) > 0:
-            return company, filings[0]
-
-        # Last resort: amendments (e.g. a company whose only annual filing is a 10-K/A)
-        amended = company.get_filings(form="10-K/A")
-        if amended and len(amended) > 0:
-            logger.warning(f"No original 10-K for {company.name}; using latest 10-K/A.")
-            return company, amended[0]
+        recent = self._get(SUBMISSIONS_URL.format(cik=company.cik)).json()["filings"]["recent"]
+        # Columnar and newest first, so the first match is the latest filing
+        rows = list(zip(recent["form"], recent["accessionNumber"], recent["primaryDocument"]))
+        del recent
+        for form in ("10-K", "10-K/A"):
+            hit = next((r for r in rows if r[0] == form), None)
+            if hit:
+                if form == "10-K/A":
+                    logger.warning(f"No original 10-K for {company.name}; using latest 10-K/A.")
+                return company, Filing(hit[1], hit[2], company.cik)
 
         logger.warning(f"No 10-K filings found for {company.name}")
         return company, None
 
-    def _text_from_attachments(self, filing) -> Optional[str]:
-        """Bypass edgartools' primary-document lookup by picking the main .htm ourselves."""
-        docs = [
-            a for a in filing.attachments
-            if str(getattr(a, "document", "")).lower().endswith((".htm", ".html"))
-            and not re.match(r"(?i)^(r\d+|ex)", str(getattr(a, "document", "")))
-        ]
-        main = next(
-            (a for a in docs if str(getattr(a, "document_type", "")).startswith("10-K")),
-            None,
-        )
-        if main is None and docs:
-            main = docs[0]
-        if main is None:
-            return None
-
-        raw = main.download() if hasattr(main, "download") else getattr(main, "content", None)
-        if raw is None:
-            return None
-        if isinstance(raw, bytes):
-            raw = raw.decode("utf-8", "ignore")
-        return _strip_html(raw)
+    def _filing_text(self, filing: Filing) -> str:
+        url = ARCHIVE_URL.format(cik=filing.cik, acc=filing.accession_no.replace("-", ""), doc=filing.primary_doc)
+        raw = self._get(url).text
+        text = _strip_html(raw)
+        del raw
+        return text
 
     def get_filing_text(self, filing) -> Optional[str]:
-        """Expensive call: download + parse. Returns capped plain text or None."""
-        strategies = [
-            ("text", lambda: filing.text()),
-            ("attachments", lambda: self._text_from_attachments(filing)),
-        ]
-
+        """Expensive call: download + strip. Returns capped plain text or None."""
         for attempt in range(2):
-            for name, getter in strategies:
-                try:
-                    text = getter()
-                except Exception as e:
-                    logger.warning(f"Filing parse via '{name}' failed (attempt {attempt + 1}): {e}")
-                    continue
+            try:
+                text = self._filing_text(filing)
+            except Exception as e:
+                logger.warning(f"Filing download failed (attempt {attempt + 1}): {e}")
+                text = None
 
-                if not text or len(text) < MIN_CHARS:
-                    if text:
-                        logger.warning(f"'{name}' returned only {len(text)} chars; too short, skipping.")
-                    continue
-
+            if text and len(text) < MIN_CHARS:
+                logger.warning(f"Filing returned only {len(text)} chars; too short, skipping.")
+            elif text:
                 if len(text) > MAX_CHARS:
                     logger.info(f"Truncated filing from {len(text)} to {MAX_CHARS} characters.")
                     text = text[:MAX_CHARS]
                 else:
-                    logger.info(f"Retrieved 10-K via '{name}' ({len(text)} characters).")
+                    logger.info(f"Retrieved 10-K ({len(text)} characters).")
                 gc.collect()
                 return text
             time.sleep(2)  # brief pause before retrying, in case of throttling
