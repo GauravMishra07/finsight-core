@@ -121,18 +121,23 @@ def generate_memo(request: AnalyzeRequest):
     try:
         with telemetry.request_trace("analyze", request.ticker) as rt:
             # Cheap submissions lookup: the same 10-K and a recent run means we can reuse the report.
+            # A company name becomes its ticker ("JP Morgan Chase" -> JPM), so every spelling shares one
+            # Pinecone namespace, cache entry and saved report.
+            ticker, key = request.ticker.strip().upper(), None
             try:
-                key = (request.ticker.strip().upper(), edgar_client.get_latest_10k_filing(request.ticker)[1].accession_no)
+                company, filing = edgar_client.get_latest_10k_filing(request.ticker)
+                ticker = (getattr(company, "tickers", None) or [ticker])[0].upper()
+                key = (ticker, filing.accession_no)
             except Exception:
-                key = None  # unknown ticker etc.: the pipeline reports it properly below
+                pass  # unknown ticker etc.: the pipeline reports it properly below
             cached = key and not request.fresh and _report_cache.get(key)
             if cached:
                 rt.end(outputs={"cached": True})
-                return {**cached, "cached": True, "telemetry": _log_telemetry("analyze_cached", request.ticker, run)}
+                return {**cached, "cached": True, "telemetry": _log_telemetry("analyze_cached", ticker, run)}
 
             # Run LangGraph pipeline
-            final_state = finsight_graph.invoke(initial_state(request.ticker, request.fresh), config={"run_name": "memo_pipeline"})
-            final_state["telemetry"] = _log_telemetry("analyze", request.ticker, run)
+            final_state = finsight_graph.invoke(initial_state(ticker, request.fresh), config={"run_name": "memo_pipeline"})
+            final_state["telemetry"] = _log_telemetry("analyze", ticker, run)
             rt.end(outputs={"cached": False, "tenant_id": final_state.get("tenant_id"),
                             "errors": final_state.get("errors"), "cost_usd": final_state["telemetry"]["cost_usd"]})
 
@@ -142,7 +147,7 @@ def generate_memo(request: AnalyzeRequest):
                     detail=f"Could not ingest the SEC filing: {final_state.get('errors')}",
                 )
             if not final_state.get("final_memo"):
-                logger.error(f"No memo for {request.ticker}: {final_state.get('errors')}")
+                logger.error(f"No memo for {ticker}: {final_state.get('errors')}")
                 raise HTTPException(status_code=500, detail="The memo could not be generated. Please try again.")
             final_state.pop("raw_filing_text", None)  # ~50 KB the UI never uses
             final_state.pop("evidence", None)  # eval-only context, ~20 KB
