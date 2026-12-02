@@ -110,7 +110,7 @@ export default function RunDetails({ t, cached }: { t?: Telemetry; cached?: bool
   const bars: Span[] = agents.map(([k, name]) => ({ name, ...span(k) }));
   const ran = (k: string) => agents.some(([a]) => a === k);
 
-  // Rounds: each one ends when the next starts, so the five rows add up to the total by construction.
+  // Levels: each one ends when the next starts, so the five rows add up to the total by construction.
   let rounds: Row[] | null = null;
   if (AGENTS.every(([k]) => ran(k))) {
     const r1 = Math.min(span("extractor").start, span("news").start);
@@ -118,9 +118,9 @@ export default function RunDetails({ t, cached }: { t?: Telemetry; cached?: bool
     const uw = span("underwriter");
     rounds = [
       { label: "Before the agents start", note: "Check SEC for the latest 10-K and look for a saved report", t: r1 },
-      { label: "Round 1: Filing ingest and News, side by side", note: "Ends when the slower of the two finishes", t: r2 - r1 },
-      { label: "Round 2: Risk analyst and Macro reviewer, side by side", note: "Ends when the slower of the two finishes", t: uw.start - r2 },
-      { label: "Round 3: Underwriter writes the memo", t: uw.len },
+      { label: "Level 1: Filing ingest and News, side by side", note: "Ends when the slower of the two finishes", t: r2 - r1 },
+      { label: "Level 2: Risk analyst and Macro reviewer, side by side", note: "Ends when the slower of the two finishes", t: uw.start - r2 },
+      { label: "Level 3: Underwriter writes the memo", t: uw.len },
       { label: "After: send the report back", t: total - uw.start - uw.len },
     ];
   }
@@ -169,7 +169,7 @@ export default function RunDetails({ t, cached }: { t?: Telemetry; cached?: bool
         <section className="rounded-lg border border-line bg-surface p-4">
           <h3 className="font-semibold">How the {s10(total)} adds up</h3>
           <p className="text-xs text-muted">
-            Agents in the same round run at the same time, so their bars overlap. Adding up every agent&apos;s time would count those overlaps twice.
+            Agents in the same level run at the same time, so their bars overlap. Adding up every agent&apos;s time would count those overlaps twice.
           </p>
           <div className="mt-3" style={{ height: bars.length * 40 + 40 }}>
             <ResponsiveContainer>
