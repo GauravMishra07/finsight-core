@@ -5,14 +5,14 @@ import type { Progress } from "@/lib/api";
 
 export type ProgressEvent = Progress & { at: number }; // at: when the browser received it (ms)
 
-// The graph's three rounds (src/agents/graph.py); agents in one round run side by side.
+// The graph's three levels (src/agents/graph.py); agents in one level run side by side.
 const ROUNDS: { label: string; agents: [string, string, string][] }[] = [
-  { label: "Round 1", agents: [["extractor", "Filing ingest", "Reads the latest 10-K"], ["news", "News", "Recent headlines"]] },
+  { label: "Level 1", agents: [["extractor", "Filing ingest", "Reads the latest 10-K"], ["news", "News", "Recent headlines"]] },
   {
-    label: "Round 2",
+    label: "Level 2",
     agents: [["risk_analyst", "Risk analyst", "Financial figures from SEC, then a risk summary"], ["macro_reviewer", "Macro reviewer", "Industry, competitors and upcoming projects"]],
   },
-  { label: "Round 3", agents: [["underwriter", "Underwriter", "Writes the credit memo"]] },
+  { label: "Level 3", agents: [["underwriter", "Underwriter", "Writes the credit memo"]] },
 ];
 // What the filing ingest is doing right now (telemetry.STREAM_STEPS).
 const STEP_TEXT: Record<string, string> = {
