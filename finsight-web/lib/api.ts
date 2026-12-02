@@ -1,24 +1,32 @@
 import type { Metrics, Report } from "./finance";
+import { parseSSE } from "./sse";
 
 const BASE = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000/api/v1").replace(/\/$/, "");
 const HEALTH = BASE.replace(/\/api\/v1$/, "") + "/health";
 
 export type ChatMsg = { role: "user" | "assistant"; content: string };
 
+// Plain-language errors for network failures and timeouts; other errors pass through.
+function friendly(e: unknown): Error {
+  if ((e as Error).name === "AbortError") return new Error("The server took too long to respond. It may still be waking up — try again in a minute.");
+  if (e instanceof TypeError) return new Error("Can't reach the analysis server. Check your connection or try again shortly.");
+  return e as Error;
+}
+
+async function failure(res: Response): Promise<Error> {
+  const detail = await res.json().then((j) => j?.detail, () => null);
+  return new Error(typeof detail === "string" ? detail : `Server returned ${res.status}`);
+}
+
 async function call<T>(url: string, init: RequestInit, timeoutMs: number): Promise<T> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await fetch(url, { ...init, signal: ctrl.signal, headers: { "Content-Type": "application/json" } });
-    if (!res.ok) {
-      const detail = await res.json().then((j) => j?.detail, () => null);
-      throw new Error(typeof detail === "string" ? detail : `Server returned ${res.status}`);
-    }
+    if (!res.ok) throw await failure(res);
     return (await res.json()) as T;
   } catch (e) {
-    if ((e as Error).name === "AbortError") throw new Error("The server took too long to respond. It may still be waking up — try again in a minute.");
-    if (e instanceof TypeError) throw new Error("Can't reach the analysis server. Check your connection or try again shortly.");
-    throw e;
+    throw friendly(e);
   } finally {
     clearTimeout(timer);
   }
@@ -33,20 +41,57 @@ export const getSample = (ticker: string): Promise<Report | null> =>
     .then((r) => (r.ok ? (r.json() as Promise<Report>) : null))
     .catch(() => null);
 
-const inFlight = new Map<string, Promise<Report>>();
+/** One agent or ingest step starting or finishing, streamed by /analyze/stream (config/telemetry.py:_emit). */
+export type Progress = { name: string; kind: "node" | "step"; status: "start" | "end"; ms?: number };
+type StreamEvent = ({ type: "progress" } & Progress) | { type: "result"; report: Report } | { type: "error"; detail: string };
 
-/** Runs the 4-agent pipeline. Concurrent calls for one ticker share a request so the 512 MB backend never runs it twice.
- *  `fresh` (the Re-run button) makes the backend skip its 6 h report cache. */
-export function analyze(ticker: string, fresh = false): Promise<Report> {
+async function analyzeStream(key: string, fresh: boolean, onProgress: (e: Progress) => void): Promise<Report> {
+  const body = JSON.stringify({ ticker: key, fresh });
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 240_000);
+  try {
+    const res = await fetch(`${BASE}/analyze/stream`, { method: "POST", body, signal: ctrl.signal, headers: { "Content-Type": "application/json" } });
+    // Backend from before streaming existed (e.g. mid-deploy): same report, just no live progress.
+    if (res.status === 404) return await call<Report>(`${BASE}/analyze`, { method: "POST", body }, 180_000);
+    if (!res.ok || !res.body) throw await failure(res);
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buf = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const { events, rest } = parseSSE(buf + value);
+      buf = rest;
+      for (const e of events as StreamEvent[]) {
+        if (e.type === "progress") onProgress(e);
+        else if (e.type === "result") return e.report;
+        else if (e.type === "error") throw new Error(e.detail);
+      }
+    }
+    throw new Error("The connection closed before the report arrived. Please try again.");
+  } catch (e) {
+    throw friendly(e);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const inFlight = new Map<string, { p: Promise<Report>; listeners: Set<(e: Progress) => void> }>();
+
+/** Runs the agent pipeline, reporting each agent's progress to `onProgress`. Concurrent calls for one ticker share a
+ *  request so the 512 MB backend never runs it twice. `fresh` (the Re-run button) makes the backend skip its 6 h report cache. */
+export function analyze(ticker: string, fresh = false, onProgress?: (e: Progress) => void): Promise<Report> {
   const key = ticker.toUpperCase();
-  let p = inFlight.get(key);
-  if (!p) {
-    p = call<Report>(`${BASE}/analyze`, { method: "POST", body: JSON.stringify({ ticker: key, fresh }) }, 180_000)
+  let job = inFlight.get(key);
+  if (!job) {
+    const listeners = new Set<(e: Progress) => void>();
+    const p = analyzeStream(key, fresh, (e) => listeners.forEach((f) => f(e)))
       .then((r) => ({ ...r, ticker: (r.ticker || key).toUpperCase() })) // a company name comes back as its ticker
       .finally(() => inFlight.delete(key));
-    inFlight.set(key, p);
+    job = { p, listeners };
+    inFlight.set(key, job);
   }
-  return p;
+  if (onProgress) job.listeners.add(onProgress);
+  return job.p;
 }
 
 export function chat(report: Report, history: ChatMsg[], query: string) {

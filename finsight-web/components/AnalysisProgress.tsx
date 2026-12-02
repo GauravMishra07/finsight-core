@@ -1,54 +1,96 @@
 "use client";
 import { useEffect, useState } from "react";
 import { Check, Loader2 } from "lucide-react";
+import type { Progress } from "@/lib/api";
 
-// The API is synchronous, so stage timing is an estimate from typical runs, labelled as such.
-// Quant and macro run in parallel on the backend (src/agents/graph.py), so their windows overlap.
-const STAGES = [
-  { name: "Extractor", detail: "Downloading the 10-K and indexing it in Pinecone", from: 0, until: 40 },
-  { name: "Quantitative analyst", detail: "Pulling audited XBRL financials", from: 40, until: 50, parallel: true },
-  { name: "Macro reviewer", detail: "Searching the filing and live news", from: 40, until: 70, parallel: true },
-  { name: "Underwriter", detail: "Drafting the credit memo", from: 70, until: Infinity },
+export type ProgressEvent = Progress & { at: number }; // at: when the browser received it (ms)
+
+// The graph's three rounds (src/agents/graph.py); agents in one round run side by side.
+const ROUNDS: { label: string; agents: [string, string, string][] }[] = [
+  { label: "Round 1", agents: [["extractor", "Filing ingest", "Reads the latest 10-K"], ["news", "News", "Recent headlines"]] },
+  {
+    label: "Round 2",
+    agents: [["risk_analyst", "Risk analyst", "Financial figures from SEC, then a risk summary"], ["macro_reviewer", "Macro reviewer", "Industry, competitors and upcoming projects"]],
+  },
+  { label: "Round 3", agents: [["underwriter", "Underwriter", "Writes the credit memo"]] },
 ];
+// What the filing ingest is doing right now (telemetry.STREAM_STEPS).
+const STEP_TEXT: Record<string, string> = {
+  "pinecone.cache_check": "Checking whether this 10-K is already processed",
+  "sec.filing_text": "Downloading the 10-K from SEC",
+  chunk: "Splitting it into chunks",
+  "ingest.embed_and_store": "Embedding the chunks into Pinecone (the slow part of a first run)",
+  filing_search: "Searching the filing for the macro reviewer",
+};
 
-export default function AnalysisProgress({ ticker }: { ticker: string }) {
-  const [t, setT] = useState(0);
+const sec = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+
+export default function AnalysisProgress({ ticker, events }: { ticker: string; events: ProgressEvent[] }) {
+  const [now, setNow] = useState(() => Date.now());
+  const [t0] = useState(() => Date.now());
   useEffect(() => {
-    const id = setInterval(() => setT((x) => x + 1), 1000);
+    const id = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(id);
   }, []);
+
+  const find = (name: string, status: "start" | "end") => events.find((e) => e.name === name && e.status === status);
+  const steps = events.filter((e) => e.kind === "step");
+  const current = [...steps].reverse().find((e) => e.status === "start" && !find(e.name, "end"));
+  const embedded = !!find("chunk", "end");
+
+  const detail = (key: string, fallback: string) => {
+    if (key !== "extractor") return fallback;
+    const end = find("extractor", "end");
+    if (end) return embedded ? "Downloaded, split into chunks and embedded" : "Already in Pinecone, so it was reused";
+    return current ? STEP_TEXT[current.name] : fallback;
+  };
 
   return (
     <div className="mx-auto max-w-xl px-4 py-16">
       <h1 className="text-2xl font-semibold tracking-tight">Analysing {ticker}</h1>
       <p className="mt-1 text-sm text-ink-2">
-        Usually 1–2 minutes; a first or cold run takes longer. <span className="num">{t}s</span> elapsed.
+        Usually under a minute; a company&apos;s first run takes longer while its 10-K is embedded.{" "}
+        <span className="num whitespace-nowrap">{Math.floor((now - t0) / 1000)} s elapsed</span>.
       </p>
-      <ol className="mt-8 space-y-1" aria-live="polite">
-        {STAGES.map((s, i) => {
-          const done = t >= s.until;
-          const active = !done && t >= s.from;
-          return (
-            <li key={s.name} className={`flex gap-3 rounded-lg p-3 ${active ? "bg-surface border border-line" : ""}`}>
-              <span
-                className={`mt-0.5 grid size-6 shrink-0 place-items-center rounded-full text-xs ${
-                  done ? "bg-accent text-white" : active ? "border-2 border-accent text-accent" : "border border-line text-muted"
-                }`}
-              >
-                {done ? <Check size={14} aria-hidden /> : active ? <Loader2 size={14} className="animate-spin" aria-hidden /> : i + 1}
-              </span>
-              <div>
-                <div className={done || active ? "font-medium" : "text-muted"}>
-                  {s.name}
-                  {s.parallel && <span className="ml-2 text-xs font-normal text-muted">runs in parallel</span>}
-                </div>
-                <div className="text-sm text-muted">{s.detail}</div>
-              </div>
-            </li>
-          );
-        })}
+      {!events.length && <p className="mt-4 text-sm text-muted">Finding the latest 10-K on SEC…</p>}
+      <ol className="mt-6 space-y-4" aria-live="polite">
+        {ROUNDS.map((r) => (
+          <li key={r.label}>
+            <div className="text-xs font-semibold uppercase tracking-wide text-muted">
+              {r.label}
+              {r.agents.length > 1 && <span className="ml-2 font-normal normal-case tracking-normal">side by side</span>}
+            </div>
+            <ul className="mt-1 space-y-1">
+              {r.agents.map(([key, name, what]) => {
+                const start = find(key, "start");
+                const end = find(key, "end");
+                const active = !!start && !end;
+                return (
+                  <li key={key} className={`flex gap-3 rounded-lg p-3 ${active ? "border border-line bg-surface" : ""}`}>
+                    <span
+                      className={`mt-0.5 grid size-6 shrink-0 place-items-center rounded-full text-xs ${
+                        end ? "bg-accent text-white" : active ? "border-2 border-accent text-accent" : "border border-line text-muted"
+                      }`}
+                    >
+                      {end ? <Check size={14} aria-hidden /> : active ? <Loader2 size={14} className="animate-spin" aria-hidden /> : null}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className={`flex justify-between gap-3 ${start ? "font-medium" : "text-muted"}`}>
+                        <span>{name}</span>
+                        <span className="num text-sm font-normal text-muted">
+                          {end?.ms !== undefined ? sec(end.ms) : start ? sec(now - start.at) : ""}
+                        </span>
+                      </div>
+                      <div className="text-sm text-muted">{detail(key, what)}</div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </li>
+        ))}
       </ol>
-      <p className="mt-6 text-xs text-muted">Stage progress is estimated (est.). Keep this tab open.</p>
+      <p className="mt-6 text-xs text-muted">Live progress from the server. Keep this tab open.</p>
     </div>
   );
 }

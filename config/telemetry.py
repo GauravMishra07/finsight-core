@@ -1,6 +1,7 @@
 # config/telemetry.py
 # Per-request latency, token and cost collector. Feeds the API response, evals/bench.py and LangSmith.
 import os
+import queue
 import time
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -31,6 +32,7 @@ class Run:
         self.node_start: dict[str, float] = {}  # ms from request start, so the UI can draw a timeline
         self.steps: list[tuple[str, float, str]] = []  # (name, ms, agent that ran it)
         self.llm: list[dict] = []
+        self.events: queue.Queue | None = None  # set when the request streams progress (api /analyze/stream)
 
 
 _run: ContextVar[Run | None] = ContextVar("finsight_run", default=None)
@@ -57,14 +59,26 @@ def record_llm(**call):
             run.llm.append({"node": current_node.get(), **call})
 
 
+# Sub-steps worth showing on the loading screen (agent starts and ends are always streamed).
+STREAM_STEPS = {"pinecone.cache_check", "sec.filing_text", "chunk", "ingest.embed_and_store", "filing_search"}
+
+
+def _emit(run, name: str, status: str, node: bool, ms: float | None = None):
+    if run and run.events is not None and (node or name in STREAM_STEPS):
+        run.events.put({"type": "progress", "name": name, "kind": "node" if node else "step", "status": status,
+                        **({"ms": round(ms)} if ms is not None else {})})
+
+
 @contextmanager
 def span(name: str, node: bool = False):
     run, t = _run.get(), time.perf_counter()
+    _emit(run, name, "start", node)
     try:
         yield
     finally:
         if run:
             ms = (time.perf_counter() - t) * 1000
+            _emit(run, name, "end", node, ms)
             with run.lock:
                 if node:
                     run.nodes[name] = ms
