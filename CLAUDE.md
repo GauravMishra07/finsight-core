@@ -29,6 +29,7 @@ three LangGraph supersteps: (extractor + filing search ∥ news) → (risk_analy
 ## API contract (`api.py`)
 - `GET /health` → `{status: "ok"}` (frontend wake-up ping; keep it free of work).
 - `POST /api/v1/analyze {ticker, fresh?}` → AgentState minus `raw_filing_text`; 502 if the filing can't be ingested. Synchronous, takes 60–150 s.
+- `POST /api/v1/analyze/stream` (same body) → server-sent events: `{type: progress, name, kind: node|step, status: start|end, ms?}` as agents (and the ingest steps in `telemetry.STREAM_STEPS`) start and finish, then one `{type: result, report}` or `{type: error, status, detail}`; `: ping` every 10 s of silence. The loading screen (`components/AnalysisProgress.tsx`) is driven by it; `lib/api.ts` falls back to `/analyze` on a 404. Both share `api._analyze`.
 - `POST /api/v1/chat {ticker, tenant_id, user_query, chat_history, memo_text, financial_metrics}` → `{answer}`. Uses only the last 6 history messages and `memo_text[:3000]`.
 - Guardrails (`tests/test_guardrails.py`): pydantic rejects bad input with 422 (history roles only `user`/`assistant`, ≤6 turns; `user_query` ≤1000 chars; `tenant_id` must look like `{TICKER}__{accession}`; metrics ≤40 KB). `/analyze` runs one pipeline at a time (`_analyze_slot`, else 429) and `/chat` allows 10 questions/min per IP (429). 500s carry a generic message; details go to the log only.
 - Caches (`config/cache.py`, in-process, gone on restart): `/analyze` reuses an error-free report for the same (ticker, latest accession) for 6 h and adds `cached: true`, unless `fresh: true` (the Re-run button), which also skips the XBRL cache and runs every agent again (the filing's embeddings are still reused when the namespace exists); `/chat` reuses first-turn answers by (namespace, normalised question). `evals/bench.py` clears the report cache so it times the pipeline.
@@ -58,7 +59,7 @@ Changing these shapes means updating `finsight-web/lib/finance.ts` (types) and `
 .venv/Scripts/python -m tests.test_graph               # offline; supersteps: overlap, underwriter runs once
 python tests/test_e2e.py                               # live: hits SEC, Pinecone, Groq
 # frontend (from finsight-web/)
-node --test lib/finance.test.ts                        # Node >= 22.18
+node --test lib/finance.test.ts lib/sse.test.ts        # Node >= 22.18
 npm run lint && npm run build
 ```
 

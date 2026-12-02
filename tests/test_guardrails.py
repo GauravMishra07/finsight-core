@@ -1,10 +1,12 @@
 # tests/test_guardrails.py: request validation, rate limits, the analyze lock and the caches.
 # No LLM calls (answer_question is stubbed); importing api still connects to Pinecone like the other tests.
+import json
 import time
 
 from fastapi.testclient import TestClient
 
 import api
+from config import telemetry
 from config.cache import RateLimiter, TTLCache
 
 client = TestClient(api.app)
@@ -112,6 +114,44 @@ def test_company_name_runs_under_its_ticker():
         assert client.post("/api/v1/analyze", json={"ticker": "JP MORGAN CHASE"}).json()["ticker"] == "JPM"
         assert states[0]["ticker"] == "JPM"  # so the extractor's namespace is JPM__{accession}
         assert client.post("/api/v1/analyze", json={"ticker": "JPM"}).json()["cached"] is True  # same cache entry
+    finally:
+        api.finsight_graph, api.edgar_client.get_latest_10k_filing = real_graph, real_latest
+        api._report_cache.clear()
+
+
+def _sse(text):
+    return [json.loads(line[6:]) for line in text.splitlines() if line.startswith("data: ")]
+
+
+def test_stream_sends_progress_then_result():
+    real_graph, real_latest = api.finsight_graph, api.edgar_client.get_latest_10k_filing
+
+    class Graph:
+        def invoke(self, state, config=None):
+            with telemetry.span("extractor", node=True):
+                with telemetry.span("chunk"):
+                    pass
+                with telemetry.span("sec.xbrl_concept"):  # not in STREAM_STEPS: must not be streamed
+                    pass
+            return {**state, "tenant_id": "MSFT__1", "filing_chunks_indexed": True, "final_memo": "memo", "errors": []}
+
+    api._report_cache.clear()
+    api.finsight_graph = Graph()
+    api.edgar_client.get_latest_10k_filing = lambda t: (None, type("F", (), {"accession_no": "1"}))
+    try:
+        ev = _sse(client.post("/api/v1/analyze/stream", json={"ticker": "MSFT", "fresh": True}).text)
+        assert [(e["name"], e["status"]) for e in ev[:-1]] == [
+            ("extractor", "start"), ("chunk", "start"), ("chunk", "end"), ("extractor", "end")]
+        assert "ms" in ev[3] and ev[-1]["type"] == "result" and ev[-1]["report"]["final_memo"] == "memo"
+        assert api._analyze_slot.acquire(blocking=False)  # slot released after the stream
+        api._analyze_slot.release()
+
+        class Broken:
+            def invoke(self, state, config=None):
+                return {**state, "filing_chunks_indexed": False, "errors": ["x"]}
+        api.finsight_graph = Broken()
+        ev = _sse(client.post("/api/v1/analyze/stream", json={"ticker": "MSFT", "fresh": True}).text)
+        assert ev[-1]["type"] == "error" and ev[-1]["status"] == 502
     finally:
         api.finsight_graph, api.edgar_client.get_latest_10k_filing = real_graph, real_latest
         api._report_cache.clear()

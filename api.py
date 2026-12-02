@@ -1,11 +1,13 @@
 # api.py
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from typing import List, Dict, Any, Literal
 import json
 import sys
 import os
+import queue
 import threading
 
 # Ensure Python can find the src directory
@@ -112,12 +114,57 @@ def initial_state(ticker: str, fresh: bool = False) -> dict:
         "errors": []
     }
 
+def _take_slot():
+    if not _analyze_slot.acquire(blocking=False):
+        raise HTTPException(status_code=429, detail="Another analysis is running. Please try again in a minute.")
+
+
 @app.post("/api/v1/analyze")
 def generate_memo(request: AnalyzeRequest):
     """Triggers the LangGraph multi-agent pipeline."""
-    if not _analyze_slot.acquire(blocking=False):
-        raise HTTPException(status_code=429, detail="Another analysis is running. Please try again in a minute.")
+    _take_slot()
+    try:
+        return _analyze(request)
+    finally:
+        _analyze_slot.release()
+
+
+@app.post("/api/v1/analyze/stream")
+def generate_memo_stream(request: AnalyzeRequest):
+    """Same as /analyze, as server-sent events: `progress` while agents start and finish
+    (telemetry.STREAM_STEPS for the ingest sub-steps), then one `result` or `error`."""
+    _take_slot()
+    q: queue.Queue = queue.Queue()
+
+    def work():
+        try:
+            q.put({"type": "result", "report": _analyze(request, q)})
+        except HTTPException as e:
+            q.put({"type": "error", "status": e.status_code, "detail": e.detail})
+        finally:
+            _analyze_slot.release()
+            q.put(None)
+
+    threading.Thread(target=work, daemon=True).start()  # keeps running if the browser goes away, so the report still gets cached
+
+    def events():
+        while True:
+            try:
+                e = q.get(timeout=10)
+            except queue.Empty:
+                yield ": ping\n\n"  # keeps proxies from closing a quiet connection
+                continue
+            if e is None:
+                return
+            yield f"data: {json.dumps(e, default=str)}\n\n"
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+def _analyze(request: AnalyzeRequest, events: queue.Queue | None = None) -> dict:
     run = telemetry.start_run()
+    run.events = events
     try:
         with telemetry.request_trace("analyze", request.ticker) as rt:
             # Cheap submissions lookup: the same 10-K and a recent run means we can reuse the report.
@@ -162,8 +209,6 @@ def generate_memo(request: AnalyzeRequest):
     except Exception:
         logger.exception("Analyze pipeline failed")
         raise HTTPException(status_code=500, detail="Internal error while analysing. Please try again.")
-    finally:
-        _analyze_slot.release()
 
 def answer_question(request: ChatRequest) -> tuple[str, list[str]]:
     """(answer, contexts the model saw). Shared by the chat endpoint and evals/run_evals.py."""

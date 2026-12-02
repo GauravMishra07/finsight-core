@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { AlertTriangle, ArrowLeft, Check, Copy, Download, MessagesSquare, Printer, RefreshCw } from "lucide-react";
-import AnalysisProgress from "./AnalysisProgress";
+import AnalysisProgress, { type ProgressEvent } from "./AnalysisProgress";
 import Competitors from "./Competitors";
 import Copilot, { CHAT_DEFAULT } from "./Copilot";
 import Dashboard from "./Dashboard";
@@ -28,6 +28,7 @@ export default function ReportView() {
   const router = useRouter();
   const [report, setReport] = useState<Report | null>(null);
   const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState<ProgressEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("Dashboard");
   const [chatOpen, setChatOpen] = useState(false);
@@ -51,7 +52,8 @@ export default function ReportView() {
     let live = true;
     setRunning(true);
     setError(null);
-    analyze(ticker, fresh)
+    setProgress([]);
+    analyze(ticker, fresh, (e) => live && setProgress((p) => [...p, { ...e, at: Date.now() }]))
       .then((r) => {
         saveReport(r);
         if (!live) return;
@@ -84,7 +86,7 @@ export default function ReportView() {
   }, [ticker, run]);
 
   if (!ticker) return <Empty msg="No ticker given." />;
-  if (running) return <AnalysisProgress ticker={ticker} />;
+  if (running) return <AnalysisProgress ticker={ticker} events={progress} />;
   if (error && !report) return <Empty msg={error} retry={run} />;
   if (!report) return null;
 
