@@ -54,6 +54,25 @@ def test_other_bad_request_raises():
     assert res is other and len(calls) == 1
 
 
+def test_reasoning_effort_only_for_gpt_oss():
+    sent = []
+
+    def create(model, **kw):
+        sent.append((model, kw.get("reasoning_effort")))
+        if len(sent) == 1:
+            raise rate_limited()
+        return "ok"
+
+    llm.client.chat.completions.create = create
+    saved = llm.settings.default_model, llm.FALLBACK_MODELS
+    llm.settings.default_model, llm.FALLBACK_MODELS = "openai/gpt-oss-120b", ["qwen/qwen3.8-27b"]
+    try:
+        llm.chat(messages=[])
+    finally:
+        llm.settings.default_model, llm.FALLBACK_MODELS = saved
+    assert sent == [("openai/gpt-oss-120b", "low"), ("qwen/qwen3.8-27b", None)]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

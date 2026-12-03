@@ -59,6 +59,8 @@ def chat(**kwargs):
         waits, last_err = [], None
         for model in models:
             extra = {"reasoning_format": "hidden"} if model.startswith("qwen/") else {}  # keep <think> out of answers
+            if model.startswith("openai/gpt-oss") and "reasoning_effort" not in kwargs:
+                extra["reasoning_effort"] = "low"  # hidden reasoning is most of the billed output; medium is Groq's default
             for json_try in range(JSON_TRIES):
                 attempts += 1
                 t = time.perf_counter()

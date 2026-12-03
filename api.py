@@ -14,6 +14,7 @@ import threading
 sys.path.append(os.path.abspath(os.path.dirname(__file__)))
 
 from src.agents.graph import finsight_graph
+from src.agents.risk_analyst import prompt_metrics
 from src.rag.embedder import embedder
 from src.rag.vector_store import vector_store
 from src.mcp.tools.edgar_client import edgar_client
@@ -230,7 +231,8 @@ def _answer(request: ChatRequest) -> tuple[str, list[str]]:
     chunks = [m["metadata"]["text"] for m in matches]
     retrieved_context = "\n...\n".join(chunks)
 
-    # 2. Build Prompt
+    # 2. Build Prompt. Per-question context goes last: the rest is fixed per report, so Groq can cache that prefix.
+    metrics_text = prompt_metrics(request.financial_metrics)
     system_prompt = f"""
         You are FinSight Copilot, an expert AI financial analyst.
 
@@ -241,13 +243,13 @@ def _answer(request: ChatRequest) -> tuple[str, list[str]]:
 
         CRITICAL INSTRUCTION FOR FINANCIAL METRICS:
         Always use the following audited XBRL data for baseline quantitative questions (Revenue, Net Income, Assets, etc.):
-        {request.financial_metrics}
+        {metrics_text}
+
+        Memo Summary (Includes Real-Time DuckDuckGo News):
+        {request.memo_text[:3000]}
 
         Context from SEC 10-K Vector Search:
         {retrieved_context}
-        
-        Memo Summary (Includes Real-Time DuckDuckGo News):
-        {request.memo_text[:3000]}
         """
 
     messages_for_llm = [{"role": "system", "content": system_prompt}]
@@ -261,7 +263,7 @@ def _answer(request: ChatRequest) -> tuple[str, list[str]]:
         messages=messages_for_llm,
         temperature=0.2
     )
-    contexts = chunks + [json.dumps(request.financial_metrics), request.memo_text[:3000]]
+    contexts = chunks + [metrics_text, request.memo_text[:3000]]
     return response.choices[0].message.content, contexts
 
 
