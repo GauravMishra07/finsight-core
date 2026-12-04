@@ -323,6 +323,22 @@ def _xbrl_metrics(cik: int) -> dict:
     return out
 
 
+def prompt_metrics(metrics: dict) -> str:
+    """financial_metrics as compact JSON for prompts: every number kept, history as {fy: val}, no per-row end
+    dates or generic source labels. About half the tokens of json.dumps(indent=2). Tolerates client-sent shapes."""
+    def row(m):
+        if not isinstance(m, dict):
+            return m
+        hist = m.get("history")
+        if hist and isinstance(hist, list):
+            try:
+                return {"value": m.get("value"), "history": {p["fy"]: p["val"] for p in hist}}
+            except (TypeError, KeyError):
+                pass
+        return {k: v for k, v in m.items() if k != "history"}  # Market Cap / scraped: source holds shares, price, date
+    return json.dumps({k: row(m) for k, m in (metrics or {}).items()}, separators=(",", ":"), default=str)
+
+
 def risk_analyst_node(state: AgentState) -> dict:
     """Node 2: Quantitative Agent. Lightweight XBRL lookups, no RAG."""
     ticker = state.get("ticker")
@@ -341,7 +357,7 @@ def risk_analyst_node(state: AgentState) -> dict:
     prompt = f"""
     You are an expert commercial credit underwriter.
     Review these exact audited financial metrics for {ticker}:
-    {json.dumps(metrics_dict, indent=2)}
+    {prompt_metrics(metrics_dict)}
 
     Write a concise, 2-paragraph analysis of their financial health, leverage, and profitability based ONLY on these numbers.
     Return a single JSON object (not an array) in this format: {{"analysis": "your summary here"}}

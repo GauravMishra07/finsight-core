@@ -3,7 +3,7 @@ from src.agents.state import AgentState
 from config.settings import settings
 from config.logger import setup_logger
 from config.llm import chat
-import json
+from src.agents.risk_analyst import prompt_metrics
 
 logger = setup_logger(__name__)
 
@@ -43,7 +43,7 @@ def underwriter_node(state: AgentState) -> dict:
     Inputs from your team:
     ---
     1. Financial Metrics:
-    {json.dumps(metrics, indent=2)}
+    {prompt_metrics(metrics)}
 
     2. Internal Risk Analysis:
     {risk_analysis}

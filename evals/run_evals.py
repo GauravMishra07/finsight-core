@@ -40,6 +40,30 @@ JUDGE_URLS = {"groq": "https://api.groq.com/openai/v1",
               "gemini": "https://generativelanguage.googleapis.com/v1beta/openai/"}
 JUDGE_MODEL = os.getenv("JUDGE_MODEL", {"groq": "qwen/qwen3.8-27b", "gemini": "gemini-3.8-flash",
                                         "openai": "gpt-4o-mini"}[JUDGE])
+# Tried in order once the judge model's quota runs out (gpt-oss-20b shares the generator's family; last resort).
+JUDGE_FALLBACKS = {"groq": ["qwen/qwen3.8-27b", "openai/gpt-oss-20b"]}
+
+
+def _with_fallback(client, models):
+    """Patch client.chat.completions.create to move to the next model when one stays rate limited after the
+    SDK's own retries (quota spent). Must run before llm_factory, which captures create."""
+    from openai import RateLimitError
+    create, spent = client.chat.completions.create, set()
+
+    async def create_any(*a, model=None, **kw):
+        err = None
+        for mdl in models:
+            if mdl in spent:
+                continue
+            try:
+                return await create(*a, model=mdl, **kw)
+            except RateLimitError as e:
+                spent.add(mdl)
+                err = e
+                print(f"  judge: {mdl} out of quota, switching to the next model")
+        raise err or RuntimeError(f"every judge model is out of quota: {models}")
+
+    client.chat.completions.create = create_any
 
 
 @cache
@@ -68,6 +92,7 @@ def judge():
         # max_retries: the SDK sleeps for the 429's retry-after, which free tiers hit constantly.
         client = AsyncOpenAI(base_url=JUDGE_URLS[JUDGE], api_key=os.environ[f"{JUDGE.upper()}_API_KEY"], max_retries=10)
         emb = PineconeEmbeddings()
+        _with_fallback(client, [JUDGE_MODEL] + [x for x in JUDGE_FALLBACKS.get(JUDGE, []) if x != JUDGE_MODEL])
     # Groq free tier caps Qwen at 1000 output tok/min; thinking models need room for reasoning tokens.
     llm = llm_factory(JUDGE_MODEL, client=client, max_tokens=900 if JUDGE == "groq" else 8192)
     pass_fail = lambda name, prompt: DiscreteMetric(name=name, allowed_values=["pass", "fail"], prompt=prompt)
