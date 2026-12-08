@@ -106,6 +106,7 @@ export function chat(report: Report, history: ChatMsg[], query: string) {
         chat_history: history.slice(-6), // backend only reads the last 6
         memo_text: report.final_memo.slice(0, 3000), // backend truncates at 3000
         financial_metrics: report.financial_metrics as Metrics,
+        competitors: report.competitors ?? [], // used only when the question is about peers
       }),
     },
     90_000,

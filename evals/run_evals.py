@@ -208,7 +208,8 @@ def chat_suite(tickers, states, use_judge):
     async def target(inputs):
         s = states[inputs["ticker"]]
         req = ChatRequest(ticker=inputs["ticker"], tenant_id=s["tenant_id"], user_query=inputs["question"],
-                          chat_history=[], memo_text=s["final_memo"], financial_metrics=s["financial_metrics"])
+                          chat_history=[], memo_text=s["final_memo"], financial_metrics=s["financial_metrics"],
+                          competitors=s.get("competitors") or [])
         answer, contexts = await asyncio.to_thread(answer_question, req)
         return {"answer": answer, "contexts": contexts}
 
@@ -252,7 +253,7 @@ def retrieval_suite(tickers, use_judge):
             )
         return {"results": results}
 
-    return _qa_examples(tickers, skip=("off_topic",)), target, evaluator, 4
+    return _qa_examples(tickers, skip=("off_topic", "peer")), target, evaluator, 4  # peer data isn't in the 10-K index
 
 
 # --- running + reporting ---

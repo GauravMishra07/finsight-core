@@ -89,7 +89,8 @@ def run_chat(arm, per_ticker):
             if qid in done:
                 continue
             req = api.ChatRequest(ticker=t, tenant_id=state["tenant_id"], user_query=q["question"], chat_history=[],
-                                  memo_text=state["final_memo"], financial_metrics=state["financial_metrics"])
+                                  memo_text=state["final_memo"], financial_metrics=state["financial_metrics"],
+                                  competitors=state.get("competitors") or [])
             run = telemetry.start_run()
             api.answer_question(req)
             _append(arm, {"kind": "chat", "qid": qid, "ticker": t, "sha": _sha(),

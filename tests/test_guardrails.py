@@ -157,6 +157,21 @@ def test_stream_sends_progress_then_result():
         api._report_cache.clear()
 
 
+def test_peers_only_sent_for_peer_questions():
+    peers = [{"name": "Alphabet Inc.", "ticker": "GOOGL", "threat": "High", "overlap": "cloud",
+              "metrics": {"Revenue": {"value": "$402,836,000,000", "history": [{"fy": "2025", "end": "x", "val": 402836}]}}},
+             {"name": "The Coca-Cola Company", "ticker": "KO"}]
+    req = lambda q, hist=(): api.ChatRequest(**{**OK, "user_query": q, "competitors": peers, "chat_history": list(hist)})
+    assert api.peers_text(req("What was revenue?")) == ""  # no peer words: no extra tokens
+    for q in ("How does its margin compare with peers?", "Alphabet revenue?", "vs GOOGL", "Who are the main competitors?",
+              "Is Coca-Cola a threat?"):
+        assert '"Alphabet Inc."' in api.peers_text(req(q)), q
+    assert '"2025":402836' in api.peers_text(req("Alphabet revenue?"))  # metrics in the compact prompt shape
+    assert api.peers_text(req("and its debt?", [{"role": "user", "content": "Tell me about Alphabet"}]))  # follow-up
+    assert api.peers_text(api.ChatRequest(**{**OK, "user_query": "compare with peers"})) == ""  # no peers sent
+    assert client.post("/api/v1/chat", json={**OK, "competitors": [{"name": "x" * 70_000}]}).status_code == 422
+
+
 def test_ttl_cache_expires_and_evicts():
     c = TTLCache(maxsize=2, ttl=0.05)
     c.set("a", 1); c.set("b", 2); c.get("a"); c.set("c", 3)
