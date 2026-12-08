@@ -1,5 +1,6 @@
 "use client";
-import { CircleAlert, Clock } from "lucide-react";
+import { ArrowDown, ArrowUp, CircleAlert, Clock } from "lucide-react";
+import type { ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis, type TooltipProps } from "recharts";
 import { axis } from "./Dashboard";
 import { apportion, type Telemetry } from "@/lib/finance";
@@ -36,12 +37,30 @@ export const secs = (ms: number) => s10(ten(ms));
 const usd = (n: number) => `$${n.toFixed(4)}`;
 const int = (n: number) => n.toLocaleString();
 
-export function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
+export function Stat({ label, value, sub, children }: { label: string; value: string; sub?: string; children?: ReactNode }) {
   return (
     <div className="rounded-lg border border-line bg-surface p-4">
       <div className="text-xs text-muted">{label}</div>
       <div className="num mt-1 text-2xl font-semibold tracking-tight">{value}</div>
       {sub && <div className="mt-1 text-xs text-muted">{sub}</div>}
+      {children}
+    </div>
+  );
+}
+
+// Mean per memo before the token-cost work, measured by evals/bench.py (before arm, sha dcf795a, MSFT+KO, 4 runs).
+// shortcut: fixed numbers, re-measure with `python -m evals.bench` if prompts or models change.
+const BASELINE = { cost: 0.00476, tokens: 10216 };
+
+/** Good colour + down arrow when lower than the baseline; neutral + up arrow when higher, so it stays honest. */
+function VsBaseline({ now, before, fmt }: { now: number; before: number; fmt: (n: number) => string }) {
+  const pct = Math.round((1 - now / before) * 100);
+  const lower = pct > 0;
+  const Icon = lower ? ArrowDown : ArrowUp;
+  return (
+    <div className={`num mt-1 flex items-center gap-1 text-xs font-medium ${lower ? "text-good-ink" : "text-muted"}`}>
+      <Icon size={12} aria-hidden />
+      {Math.abs(pct)}% {lower ? "lower" : "higher"} than before optimisation ({fmt(before)} avg)
     </div>
   );
 }
@@ -139,6 +158,8 @@ export default function RunDetails({ t, cached }: { t?: Telemetry; cached?: bool
     return { k, name, len, skipped, rows: breakdown(named, t.nodes[k], len, "Other (setup, retries, passing results on)") };
   });
 
+  // Only a full memo run compares with the per-memo baseline; a cached lookup would show a fake -100%.
+  const fullRun = !cached && !!rounds && t.cost_usd > 0;
   const costs = apportion(t.llm.map((c) => c.cost * 1e4), Math.round(t.cost_usd * 1e4));
 
   return (
@@ -150,8 +171,12 @@ export default function RunDetails({ t, cached }: { t?: Telemetry; cached?: bool
       )}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="Total time" value={s10(total)} sub="From the request reaching the server to the report being sent" />
-        <Stat label="LLM cost" value={usd(t.cost_usd)} sub="At Groq list price (we use the free tier)" />
-        <Stat label="Tokens" value={int(t.tokens.input + t.tokens.output)} sub={`${int(t.tokens.input)} in + ${int(t.tokens.output)} out`} />
+        <Stat label="LLM cost" value={usd(t.cost_usd)} sub="At Groq list price (we use the free tier)">
+          {fullRun && <VsBaseline now={t.cost_usd} before={BASELINE.cost} fmt={usd} />}
+        </Stat>
+        <Stat label="Tokens" value={int(t.tokens.input + t.tokens.output)} sub={`${int(t.tokens.input)} in + ${int(t.tokens.output)} out`}>
+          {fullRun && <VsBaseline now={t.tokens.input + t.tokens.output} before={BASELINE.tokens} fmt={int} />}
+        </Stat>
         <Stat
           label="Rate-limit wait"
           value={secs(t.rate_limit_wait_ms)}

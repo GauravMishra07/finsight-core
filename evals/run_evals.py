@@ -23,7 +23,7 @@ from dotenv import load_dotenv
 
 load_dotenv(ROOT / ".env")
 
-from api import ChatRequest, answer_question, initial_state
+from api import ChatRequest, answer_question, initial_state, refusal
 from config.settings import settings
 from evals import metrics as m
 from src.agents.graph import finsight_graph
@@ -198,10 +198,10 @@ def memo_suite(tickers, states, repeats, use_judge):
     return examples, target, evaluator, 1
 
 
-def _qa_examples(tickers):
+def _qa_examples(tickers, skip=()):
     return [{"inputs": {"ticker": t, "id": q["id"], "type": q["type"], "question": q["question"]},
              "outputs": {"reference": q["reference"], "evidence": q["evidence"]}}
-            for t in tickers for q in GOLDEN[t]["questions"]]
+            for t in tickers for q in GOLDEN[t]["questions"] if q["type"] not in skip]
 
 
 def chat_suite(tickers, states, use_judge):
@@ -213,6 +213,9 @@ def chat_suite(tickers, states, use_judge):
         return {"answer": answer, "contexts": contexts}
 
     async def evaluator(inputs, outputs, reference_outputs):
+        if inputs["type"] == "off_topic":  # deterministic: the guardrail must give its fixed refusal
+            return {"results": [{"key": "off_topic_refused",
+                                 "score": float(outputs["answer"].strip() == refusal(inputs["ticker"]))}]}
         if not use_judge:
             return {"results": []}
         j, q, a = judge(), inputs["question"], outputs["answer"]
@@ -249,7 +252,7 @@ def retrieval_suite(tickers, use_judge):
             )
         return {"results": results}
 
-    return _qa_examples(tickers), target, evaluator, 4
+    return _qa_examples(tickers, skip=("off_topic",)), target, evaluator, 4
 
 
 # --- running + reporting ---
