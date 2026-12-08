@@ -1,7 +1,7 @@
 # config/llm.py
 import time
 
-from groq import BadRequestError, Groq, RateLimitError
+from groq import APIStatusError, BadRequestError, Groq, RateLimitError
 from langsmith import get_current_run_tree, traceable
 
 from config import telemetry
@@ -79,6 +79,14 @@ def chat(**kwargs):
                         raise
                     last_err = e
                     logger.warning(f"{model} returned invalid JSON (try {json_try + 1}/{JSON_TRIES})")
+                except APIStatusError as e:
+                    # 413: this one request is bigger than the model's tokens-per-minute limit (qwen's is 7k), so
+                    # waiting can't help (not added to waits); the next model's limit may fit it.
+                    if e.status_code != 413:
+                        raise
+                    last_err = e
+                    logger.warning(f"Request too large for {model}'s rate limit, trying the next model")
+                    break
         if attempt == 0 and waits and min(waits) <= MAX_WAIT:
             logger.warning(f"All models busy; waiting {min(waits):.0f}s for the rate limit to reset")
             time.sleep(min(waits) + 1)

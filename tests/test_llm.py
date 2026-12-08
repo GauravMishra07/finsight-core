@@ -1,6 +1,6 @@
 # tests/test_llm.py — offline: config.llm.chat retries and falls back with a stubbed Groq client.
 import httpx
-from groq import BadRequestError, RateLimitError
+from groq import APIStatusError, BadRequestError, RateLimitError
 
 from config import llm
 
@@ -52,6 +52,21 @@ def test_other_bad_request_raises():
     other = BadRequestError("context too long", response=httpx.Response(400, request=REQ), body=None)
     res, calls = run([other])
     assert res is other and len(calls) == 1
+
+
+def test_too_large_for_rate_limit_falls_back():
+    # Groq 413: one request over a model's tokens-per-minute limit; the next model must get it, without waiting.
+    too_big = lambda: APIStatusError("413", response=httpx.Response(413, request=REQ), body=None)
+    res, calls = run([rate_limited(), too_big(), "ok"])
+    assert res == "ok" and len(set(calls)) == 3
+    res, calls = run([too_big()] * 3)  # every model too small: the error surfaces, no second round
+    assert isinstance(res, APIStatusError) and len(calls) == 3
+
+
+def test_other_status_error_raises():
+    err = APIStatusError("500", response=httpx.Response(500, request=REQ), body=None)
+    res, calls = run([err])
+    assert res is err and len(calls) == 1
 
 
 def test_reasoning_effort_only_for_gpt_oss():
