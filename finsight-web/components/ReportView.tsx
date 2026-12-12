@@ -76,14 +76,14 @@ export default function ReportView() {
     if (!ticker) return;
     const cached = getReport(ticker);
     setReport(cached ?? null);
-    if (cached) return;
-    // Not in this browser yet: a shipped sample opens instantly; anything else runs the pipeline.
+    // A shipped sample opens instantly, and replaces a saved copy older than it (each backend deploy rebuilds
+    // the samples); a ticker with neither runs the pipeline.
     let live = true;
     let stop: (() => void) | undefined;
     getSample(ticker).then((s) => {
       if (!live) return;
-      if (s) setReport(s);
-      else stop = run();
+      if (s && (s.savedAt ?? 0) > (cached?.savedAt ?? 0)) setReport(s);
+      else if (!s && !cached) stop = run();
     });
     return () => {
       live = false;

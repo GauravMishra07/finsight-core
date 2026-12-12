@@ -62,11 +62,14 @@ def _fetch_news(name: str, ticker: str) -> str:
     return "No recent news found."
 
 
+_BULLET = re.compile(r"^\s*(?:[-*\u2022]\s+)+")  # the model sometimes writes "- item" inside a JSON list
+
+
 def _as_text(v, default):
     if not v:
         return default
     if isinstance(v, list):
-        return "\n".join(f"- {i}" if isinstance(i, str) else f"- {json.dumps(i)}" for i in v)
+        return "\n".join(f"- {_BULLET.sub('', i)}" if isinstance(i, str) else f"- {json.dumps(i)}" for i in v)
     if isinstance(v, dict):
         return json.dumps(v, indent=2)
     return str(v)
