@@ -3,6 +3,11 @@
 import time
 
 from src.agents import graph as g
+from src.agents.critic import MAX_REVISIONS
+from src.agents.grounding import HEADINGS
+
+# Passes the critic: every heading and a verdict, no figures to trace.
+GOOD = "\n".join(f"## {h}\nText." for h in HEADINGS[:-1]) + "\n## Final Underwriting Recommendation\nApprove."
 
 
 def test_graph_runs_three_clean_steps():
@@ -24,7 +29,7 @@ def test_graph_runs_three_clean_steps():
         "news_node": stub("news", {"news": "N"}, 0.2),
         "risk_analyst_node": stub("risk_analyst", {"risk_analysis": "R"}, 0.3),
         "macro_reviewer_node": stub("macro_reviewer", {"macro_analysis": "M"}),
-        "underwriter_node": stub("underwriter", {"final_memo": "memo"}),
+        "underwriter_node": stub("underwriter", {"final_memo": GOOD}),
     }
     saved = {k: getattr(g, k) for k in stubs}
     for k, v in stubs.items():
@@ -36,7 +41,8 @@ def test_graph_runs_three_clean_steps():
             setattr(g, k, v)
 
     t = {(e, n): ts for e, n, ts in log}
-    assert out["final_memo"] == "memo"
+    assert out["final_memo"] == GOOD
+    assert out["verification"]["issues"] == [] and out["verification"]["revisions"] == 0
     assert seen[0] == ("macro_reviewer", "F", "N", None)  # macro got both inputs
     assert [s[0] for s in seen] == ["macro_reviewer", "underwriter"]  # underwriter ran ONCE
     assert seen[1][3] == "R"  # ...after risk too
@@ -44,6 +50,58 @@ def test_graph_runs_three_clean_steps():
     assert t[("start", "macro_reviewer")] < t[("end", "risk_analyst")]  # macro didn't wait for risk
 
 
+def _run_with_underwriter(underwriter):
+    stubs = {
+        "extractor_node": lambda s: {"tenant_id": "T__1", "filing_chunks_indexed": True},
+        "filing_search": lambda tenant_id: "F",
+        "news_node": lambda s: {"news": "N"},
+        "risk_analyst_node": lambda s: {"risk_analysis": "Revenue was $10 billion.",
+                                        "financial_metrics": {"Revenue": {"value": "$10,000,000,000", "history": []}}},
+        "macro_reviewer_node": lambda s: {"macro_analysis": "M"},
+        "underwriter_node": underwriter,
+    }
+    saved = {k: getattr(g, k) for k in stubs}
+    for k, v in stubs.items():
+        setattr(g, k, v)
+    try:
+        return g.build_finsight_graph().invoke({"ticker": "T", "errors": []})
+    finally:
+        for k, v in saved.items():
+            setattr(g, k, v)
+
+
+def test_critic_sends_bad_memo_back_once():
+    calls = []
+
+    def underwriter(state):
+        v = state.get("verification") or {}
+        calls.append(v.get("issues"))
+        if v.get("issues"):  # revision: fix the invented figure
+            return {"final_memo": GOOD + " Revenue $10 billion.", "verification": {**v, "revisions": v["revisions"] + 1}}
+        return {"final_memo": GOOD + " Revenue $12 billion."}  # $12B isn't in the metrics
+
+    out = _run_with_underwriter(underwriter)
+    assert len(calls) == 2 and calls[0] is None and "$12 billion" in calls[1][0]  # issue named the figure
+    assert out["final_memo"].endswith("$10 billion.")
+    assert out["verification"] == {"grounding": 1.0, "ungrounded": [], "issues": [], "revisions": 1}
+
+
+def test_critic_stops_after_max_revisions():
+    calls = []
+
+    def underwriter(state):  # never fixes it
+        v = state.get("verification") or {}
+        calls.append(1)
+        out = {"final_memo": "no headings, revenue $99 billion"}
+        return {**out, "verification": {**v, "revisions": v["revisions"] + 1}} if v.get("issues") else out
+
+    out = _run_with_underwriter(underwriter)
+    assert len(calls) == 1 + MAX_REVISIONS  # bounded: no infinite loop
+    assert out["verification"]["issues"] and out["verification"]["revisions"] == 1
+
+
 if __name__ == "__main__":
     test_graph_runs_three_clean_steps()
+    test_critic_sends_bad_memo_back_once()
+    test_critic_stops_after_max_revisions()
     print("graph: all checks passed")

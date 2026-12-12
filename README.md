@@ -22,7 +22,7 @@ The application has a decoupled architecture: a **FastAPI** backend running a La
 When a ticker is submitted, the graph runs:
 
 ```text
-extractor → (risk_analyst ∥ macro_reviewer) → underwriter
+extractor → (risk_analyst ∥ macro_reviewer) → underwriter ⇄ critic (checks every figure; one revision max)
 ```
 
 The quantitative and qualitative agents run **in parallel**, then the underwriter combines their results.

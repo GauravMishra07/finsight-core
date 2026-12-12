@@ -1,6 +1,5 @@
 # src/agents/underwriter.py
 from src.agents.state import AgentState
-from config.settings import settings
 from config.logger import setup_logger
 from config.llm import chat
 from src.agents.risk_analyst import prompt_metrics
@@ -63,27 +62,37 @@ def underwriter_node(state: AgentState) -> dict:
     Maintain a serious, objective, and analytical tone.
     """
 
+    messages = [
+        {"role": "system", "content": "You are a Lead Credit Officer writing Markdown memos."},
+        {"role": "user", "content": prompt},
+    ]
+    # Second pass: the critic found problems, so revise the draft instead of writing a new one.
+    verification = state.get("verification") or {}
+    draft, issues = state.get("final_memo"), verification.get("issues")
+    revising = bool(draft and issues)
+    if revising:
+        messages += [
+            {"role": "assistant", "content": draft},
+            {"role": "user", "content": "A reviewer checked your memo against the inputs and found these problems:\n"
+             + "\n".join(f"- {i}" for i in issues)
+             + "\nReturn the full corrected memo in the same format. Change only what these problems require."},
+        ]
+
     try:
-        logger.info(f"[Underwriter Agent] Drafting final Credit Memo via Groq (Model: {settings.default_model})...")
-        
+        logger.info(f"[Underwriter Agent] {'Revising' if revising else 'Drafting'} the Credit Memo via Groq...")
         # Temperature is low for a factual, authoritative tone
-        response = chat(
-            messages=[
-                {"role": "system", "content": "You are a Lead Credit Officer writing Markdown memos."},
-                {"role": "user", "content": prompt}
-            ],
-            temperature=0.2 
-        )
-        
+        response = chat(messages=messages, temperature=0.2)
         final_memo = response.choices[0].message.content
         logger.info(f"[Underwriter Agent] Successfully generated Credit Memo for {ticker}.")
-        
-        # Return the final deliverable to the state
-        return {
-            "final_memo": final_memo
-        }
-        
+        if revising:
+            return {"final_memo": final_memo or draft,
+                    "verification": {**verification, "revisions": verification.get("revisions", 0) + 1}}
+        return {"final_memo": final_memo}
+
     except Exception as e:
+        if revising:  # keep the first draft; a failed revision shouldn't fail (or un-cache) the report
+            logger.warning(f"[Underwriter Agent] Revision failed, keeping the draft: {e}")
+            return {"verification": {**verification, "revisions": verification.get("revisions", 0) + 1}}
         error_msg = f"Underwriter Failed during Groq inference: {str(e)}"
         logger.error(error_msg)
         return {"errors": [error_msg]}

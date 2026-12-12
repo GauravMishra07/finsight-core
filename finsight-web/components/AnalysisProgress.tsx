@@ -12,7 +12,7 @@ const ROUNDS: { label: string; agents: [string, string, string][] }[] = [
     label: "Level 2",
     agents: [["risk_analyst", "Risk analyst", "Financial figures from SEC, then a risk summary"], ["macro_reviewer", "Macro reviewer", "Industry, competitors and upcoming projects"]],
   },
-  { label: "Level 3", agents: [["underwriter", "Underwriter", "Writes the credit memo"]] },
+  { label: "Level 3", agents: [["underwriter", "Underwriter", "Writes the credit memo; a critic checks its figures"]] },
 ];
 // What the filing ingest is doing right now (telemetry.STREAM_STEPS).
 const STEP_TEXT: Record<string, string> = {
@@ -33,12 +33,15 @@ export default function AnalysisProgress({ ticker, events }: { ticker: string; e
     return () => clearInterval(id);
   }, []);
 
-  const find = (name: string, status: "start" | "end") => events.find((e) => e.name === name && e.status === status);
+  // Latest event: the underwriter starts again when the critic sends its memo back for a revision.
+  const find = (name: string, status: "start" | "end") => [...events].reverse().find((e) => e.name === name && e.status === status);
   const steps = events.filter((e) => e.kind === "step");
   const current = [...steps].reverse().find((e) => e.status === "start" && !find(e.name, "end"));
   const embedded = !!find("chunk", "end");
 
   const detail = (key: string, fallback: string) => {
+    if (key === "underwriter" && events.filter((e) => e.name === key && e.status === "start").length > 1)
+      return "Revising the memo: the critic found figures it couldn't trace to the data";
     if (key !== "extractor") return fallback;
     const end = find("extractor", "end");
     if (end) return embedded ? "Downloaded, split into chunks and embedded" : "Already in Pinecone, so it was reused";
@@ -63,7 +66,8 @@ export default function AnalysisProgress({ ticker, events }: { ticker: string; e
             <ul className="mt-1 space-y-1">
               {r.agents.map(([key, name, what]) => {
                 const start = find(key, "start");
-                const end = find(key, "end");
+                const last = find(key, "end");
+                const end = last && start && last.at >= start.at ? last : undefined;
                 const active = !!start && !end;
                 return (
                   <li key={key} className={`flex gap-3 rounded-lg p-3 ${active ? "border border-line bg-surface" : ""}`}>

@@ -139,7 +139,7 @@ export default function RunDetails({ t, cached }: { t?: Telemetry; cached?: bool
       { label: "Before the agents start", note: "Check SEC for the latest 10-K and look for a saved report", t: r1 },
       { label: "Level 1: Filing ingest and News, side by side", note: "Ends when the slower of the two finishes", t: r2 - r1 },
       { label: "Level 2: Risk analyst and Macro reviewer, side by side", note: "Ends when the slower of the two finishes", t: uw.start - r2 },
-      { label: "Level 3: Underwriter writes the memo", t: uw.len },
+      { label: "Level 3: Underwriter writes the memo", note: "Includes a revision when the critic finds untraceable figures", t: uw.len },
       { label: "After: send the report back", t: total - uw.start - uw.len },
     ];
   }

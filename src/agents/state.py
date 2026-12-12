@@ -24,4 +24,5 @@ class AgentState(TypedDict):
 
     
     final_memo: Optional[str]
+    verification: Optional[Dict[str, Any]]  # critic: {grounding, ungrounded, issues, revisions}
     errors: Annotated[List[str], operator.add]
