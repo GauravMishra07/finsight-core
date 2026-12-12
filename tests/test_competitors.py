@@ -59,8 +59,15 @@ def test_peer_metrics_cached_and_rerun_refetches():
         ra._cache.clear()
 
 
+
+def test_list_items_get_one_bullet():
+    out = mr._as_text(["- a", "* b", "\u2022 c", "- - d", "e - f", "-5% margin"], None)
+    assert out == "- a\n- b\n- c\n- d\n- e - f\n- -5% margin", out  # no "- - a" nested lists; signs kept
+
+
 if __name__ == "__main__":
     test_competitors_normalises_llm_output()
     test_competitor_text_is_markdown_bullets()
     test_peer_metrics_cached_and_rerun_refetches()
+    test_list_items_get_one_bullet()
     print("ok")
