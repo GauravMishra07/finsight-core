@@ -13,9 +13,6 @@ const PRESETS = [
   ["MSFT", "Microsoft"],
   ["AAPL", "Apple"],
   ["NVDA", "Nvidia"],
-  ["TSLA", "Tesla"],
-  ["NFLX", "Netflix"],
-  ["ADBE", "Adobe"],
 ];
 
 const FEATURES = [

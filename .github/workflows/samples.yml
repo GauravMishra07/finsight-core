@@ -1,7 +1,7 @@
 # Rebuilds the home page's preset reports (finsight-web/public/samples) with the code that was just pushed to main,
 # and commits them so Vercel redeploys the frontend with fresh samples.
-# Only backend changes trigger it: frontend-only pushes would produce the same reports and cost ~60k Groq tokens
-# (6 memos) of the free 200k/day that live users share. Run it by hand from the Actions tab any time.
+# Only backend changes trigger it: frontend-only pushes would produce the same reports and cost ~30k Groq tokens
+# (3 memos) of the free 200k/day that live users share. Run it by hand from the Actions tab any time.
 name: Rebuild preset samples
 
 on:
