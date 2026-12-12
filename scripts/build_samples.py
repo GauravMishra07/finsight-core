@@ -1,5 +1,6 @@
 """Pre-generates reports for the home-page preset tickers so they open instantly on the static frontend,
-even while the Render backend is asleep. Re-run after a new 10-K season, then commit and push.
+even while the Render backend is asleep. .github/workflows/samples.yml runs this after every backend push to
+main and commits the result; run it locally (then commit and push) only to refresh by hand.
 
 Usage (from the repo root): .venv/Scripts/python -m scripts.build_samples [TICKER ...]
 Hits SEC, Pinecone and Groq like a normal /analyze call. A ticker that fails keeps its previous sample.

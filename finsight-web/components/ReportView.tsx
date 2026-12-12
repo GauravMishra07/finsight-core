@@ -10,6 +10,7 @@ import Dashboard from "./Dashboard";
 import Markdown from "./Markdown";
 import RunDetails from "./RunDetails";
 import VerdictBadge from "./VerdictBadge";
+import VerificationLine from "./VerificationLine";
 import { analyze, getSample } from "@/lib/api";
 import { getReport, saveReport } from "@/lib/store";
 import { verdictFromMemo, type Report } from "@/lib/finance";
@@ -124,6 +125,7 @@ export default function ReportView() {
               {report.savedAt ? ` · generated ${new Date(report.savedAt).toLocaleString()}` : ""}
               {report.sample && " · pre-generated sample, Re-run for a live analysis"}
             </p>
+            {report.verification && <VerificationLine v={report.verification} />}
             {report.company_overview && <p className="mt-2 max-w-3xl text-sm text-ink-2">{report.company_overview}</p>}
           </div>
           <div className="flex flex-wrap gap-2">
