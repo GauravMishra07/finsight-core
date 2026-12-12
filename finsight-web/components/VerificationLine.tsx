@@ -5,7 +5,7 @@ const MAX_SHOWN = 4;
 
 /** One line under the report header: what the critic found when it checked the memo's figures.
  *  Status colour always comes with an icon and words, never colour alone. */
-export default function VerificationLine({ v }: { v: Verification }) {
+export default function VerificationLine({ v, onShow }: { v: Verification; onShow?: () => void }) {
   const revised = v.revisions > 0 ? ` · revised ${v.revisions === 1 ? "once" : `${v.revisions} times`} after the check` : "";
   const missing = [...new Set(v.ungrounded.map((u) => u.replace(/ /g, " ")))];
   const clean = !v.issues.length;
@@ -26,6 +26,14 @@ export default function VerificationLine({ v }: { v: Verification }) {
           <span className="text-muted">
             {" "}· couldn&apos;t trace: <span className="num">{missing.slice(0, MAX_SHOWN).join(", ")}</span>
             {missing.length > MAX_SHOWN && ` and ${missing.length - MAX_SHOWN} more`}
+            {onShow && (
+              <>
+                {" "}·{" "}
+                <button type="button" onClick={onShow} className="underline underline-offset-2 hover:text-ink">
+                  show in memo
+                </button>
+              </>
+            )}
           </span>
         )}
         {!clean && !missing.length && <span className="text-muted"> · {v.issues[0]}</span>}

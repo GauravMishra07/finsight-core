@@ -5,14 +5,17 @@ import type { Progress } from "@/lib/api";
 
 export type ProgressEvent = Progress & { at: number }; // at: when the browser received it (ms)
 
-// The graph's three levels (src/agents/graph.py); agents in one level run side by side.
-const ROUNDS: { label: string; agents: [string, string, string][] }[] = [
+// The graph's levels (src/agents/graph.py); agents in one level run side by side.
+// optional: shown only once it starts (the critic sends the memo back only when it finds a problem).
+const ROUNDS: { label: string; agents: [string, string, string][]; optional?: boolean }[] = [
   { label: "Level 1", agents: [["extractor", "Filing ingest", "Reads the latest 10-K"], ["news", "News", "Recent headlines"]] },
   {
     label: "Level 2",
     agents: [["risk_analyst", "Risk analyst", "Financial figures from SEC, then a risk summary"], ["macro_reviewer", "Macro reviewer", "Industry, competitors and upcoming projects"]],
   },
-  { label: "Level 3", agents: [["underwriter", "Underwriter", "Writes the credit memo; a critic checks its figures"]] },
+  { label: "Level 3", agents: [["underwriter", "Underwriter", "Writes the credit memo"]] },
+  { label: "Level 4", agents: [["critic", "Critic", "Checks every $ and % figure against the SEC data and analyst notes"]] },
+  { label: "Level 5", agents: [["revision", "Revision", "The underwriter rewrites the figures the critic couldn't trace"]], optional: true },
 ];
 // What the filing ingest is doing right now (telemetry.STREAM_STEPS).
 const STEP_TEXT: Record<string, string> = {
@@ -40,8 +43,6 @@ export default function AnalysisProgress({ ticker, events }: { ticker: string; e
   const embedded = !!find("chunk", "end");
 
   const detail = (key: string, fallback: string) => {
-    if (key === "underwriter" && events.filter((e) => e.name === key && e.status === "start").length > 1)
-      return "Revising the memo: the critic found figures it couldn't trace to the data";
     if (key !== "extractor") return fallback;
     const end = find("extractor", "end");
     if (end) return embedded ? "Downloaded, split into chunks and embedded" : "Already in Pinecone, so it was reused";
@@ -57,7 +58,7 @@ export default function AnalysisProgress({ ticker, events }: { ticker: string; e
       </p>
       {!events.length && <p className="mt-4 text-sm text-muted">Finding the latest 10-K on SEC…</p>}
       <ol className="mt-6 space-y-4" aria-live="polite">
-        {ROUNDS.map((r) => (
+        {ROUNDS.filter((r) => !r.optional || r.agents.some(([k]) => find(k, "start"))).map((r) => (
           <li key={r.label}>
             <div className="text-xs font-semibold uppercase tracking-wide text-muted">
               {r.label}

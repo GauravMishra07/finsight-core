@@ -80,7 +80,7 @@ def span(name: str, node: bool = False):
             ms = (time.perf_counter() - t) * 1000
             _emit(run, name, "end", node, ms)
             with run.lock:
-                if node:  # a node that runs again (critic -> underwriter revision) adds to its time, keeps its start
+                if node:  # a node that runs again (the critic re-checks a revision) adds to its time, keeps its start
                     run.nodes[name] = run.nodes.get(name, 0.0) + ms
                     run.node_start.setdefault(name, (t - run.t0) * 1000)
                 else:

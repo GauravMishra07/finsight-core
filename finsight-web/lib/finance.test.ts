@@ -1,7 +1,7 @@
 // Run: node --test lib/finance.test.ts   (Node >= 22.18 strips the types)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { apportion, byYear, cagr, latest, parseMoney, peerRow, ratios, trend, verdictFromMemo, yoy, type Metrics } from "./finance.ts";
+import { apportion, byYear, cagr, latest, markFigures, parseMoney, peerRow, ratios, trend, UNTRACED, verdictFromMemo, yoy, type Metrics } from "./finance.ts";
 
 test("parseMoney handles Python's formats", () => {
   assert.equal(parseMoney("$1,234"), 1234);
@@ -96,4 +96,16 @@ test("apportion makes rounded parts add up to the rounded total", () => {
   assert.equal(parts.reduce((a, b) => a + b, 0), 9);
   assert.equal(apportion([60, 60], 100).reduce((a, b) => a + b, 0), 100); // overlapping parts are scaled down
   assert.deepEqual(apportion([], 0), []);
+});
+
+test("markFigures highlights exact figures only", () => {
+  const nb = " "; // the critic returns figures exactly as the memo wrote them, narrow no-break spaces included
+  const memo = `Revenue $12.0${nb}B, buyback $2.0${nb}B (2.0${nb}B again: $2.0${nb}B). Margin 155${nb}% vs 55${nb}%. $2.0${nb}Billion, $2.05${nb}B.`;
+  const out = markFigures(memo, [`$2.0${nb}B`, `55${nb}%`, `$2.0${nb}B`]);
+  assert.equal(out.split(UNTRACED).length - 1, 3); // two $2.0 B + one 55 %
+  assert.ok(out.includes(`$12.0${nb}B,`)); // not inside $12.0 B
+  assert.ok(out.includes(`155${nb}% vs [55${nb}%](${UNTRACED})`)); // not inside 155 %
+  assert.ok(out.includes(`$2.0${nb}Billion, $2.05${nb}B.`)); // not a prefix of a longer word or number
+  assert.equal(markFigures(memo, []), memo);
+  assert.equal(markFigures("a (b) [c]", ["(b)"]), `a [(b)](${UNTRACED}) [c]`); // regex characters are escaped
 });

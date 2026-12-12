@@ -15,8 +15,11 @@ logger = setup_logger(__name__)
 def _timed(name, fn):
     """Per-agent latency; also tags LLM calls made inside with the node name."""
     def node(state):
-        telemetry.current_node.set(name)  # each node runs in its own copied context, so this doesn't leak
-        with telemetry.span(name, node=True):
+        label = name
+        if name == "underwriter" and (state.get("verification") or {}).get("issues"):
+            label = "revision"  # the critic sent the memo back: its own row on the progress screen and in Run details
+        telemetry.current_node.set(label)  # each node runs in its own copied context, so this doesn't leak
+        with telemetry.span(label, node=True):
             return fn(state)
     return node
 

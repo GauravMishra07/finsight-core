@@ -2,6 +2,7 @@
 # Offline: every node is stubbed. Run: .venv/Scripts/python -m tests.test_graph
 import time
 
+from config import telemetry
 from src.agents import graph as g
 from src.agents.critic import MAX_REVISIONS
 from src.agents.grounding import HEADINGS
@@ -80,8 +81,12 @@ def test_critic_sends_bad_memo_back_once():
             return {"final_memo": GOOD + " Revenue $10 billion.", "verification": {**v, "revisions": v["revisions"] + 1}}
         return {"final_memo": GOOD + " Revenue $12 billion."}  # $12B isn't in the metrics
 
+    run = telemetry.start_run()
     out = _run_with_underwriter(underwriter)
     assert len(calls) == 2 and calls[0] is None and "$12 billion" in calls[1][0]  # issue named the figure
+    t = telemetry.summary(run)  # the revision is its own node, after the critic's first check
+    assert {"underwriter", "critic", "revision"} <= set(t["nodes"])
+    assert t["node_start_ms"]["underwriter"] <= t["node_start_ms"]["critic"] <= t["node_start_ms"]["revision"]
     assert out["final_memo"].endswith("$10 billion.")
     assert out["verification"] == {"grounding": 1.0, "ungrounded": [], "issues": [], "revisions": 1}
 
