@@ -191,3 +191,15 @@ export function apportion(parts: number[], total: number): number[] {
   for (let k = 0; left > 0 && order.length; k = (k + 1) % order.length, left--) out[order[k][1]]++;
   return out;
 }
+
+export const UNTRACED = "#finsight-untraced";
+
+/** Wraps each figure the critic couldn't trace (exactly as written in the memo) in a Markdown link to UNTRACED,
+ *  which components/Markdown.tsx renders as a highlight. One regex pass, longest first, and nothing number-like
+ *  on either side, so "$2.0 B" doesn't match inside "$12.0 B" and "55 %" doesn't match inside "155 %"; a sentence's full stop may follow. */
+export function markFigures(text: string, figures: string[]): string {
+  const alts = [...new Set(figures)].filter(Boolean).sort((a, b) => b.length - a.length)
+    .map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!alts.length) return text;
+  return text.replace(new RegExp(`(?<![\\w.$])(${alts.join("|")})(?!\\w|\\.\\d)`, "g"), `[$1](${UNTRACED})`);
+}

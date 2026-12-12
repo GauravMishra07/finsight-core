@@ -10,7 +10,9 @@ import { apportion, type Telemetry } from "@/lib/finance";
 const AGENTS: [string, string][] = [
   ["extractor", "Filing ingest"], ["news", "News"], ["risk_analyst", "Risk analyst"],
   ["macro_reviewer", "Macro reviewer"], ["underwriter", "Underwriter"],
+  ["critic", "Critic"], ["revision", "Revision"], // absent on reports from before the critic; revision only when it found a problem
 ];
+const CORE = AGENTS.slice(0, 5);
 const NAME = Object.fromEntries(AGENTS);
 
 // Wall-clock steps that run one after another inside each agent (see the @step / span names in the backend).
@@ -28,7 +30,7 @@ const PARTS: Record<string, [string, string][]> = {
   macro_reviewer: [["macro.peer_data", "Fetch competitors' financial figures"]],
 };
 const LLM_TASK: Record<string, string> = {
-  risk_analyst: "Write the risk summary (LLM)", macro_reviewer: "Write the macro and competitor review (LLM)", underwriter: "Write the credit memo (LLM)",
+  risk_analyst: "Write the risk summary (LLM)", macro_reviewer: "Write the macro and competitor review (LLM)", underwriter: "Write the credit memo (LLM)", revision: "Revise the memo after the critic's check (LLM)",
 };
 
 const ten = (ms: number) => Math.round(ms / 100);
@@ -129,18 +131,23 @@ export default function RunDetails({ t, cached }: { t?: Telemetry; cached?: bool
   const bars: Span[] = agents.map(([k, name]) => ({ name, ...span(k) }));
   const ran = (k: string) => agents.some(([a]) => a === k);
 
-  // Levels: each one ends when the next starts, so the five rows add up to the total by construction.
+  // Levels: each one ends when the next starts, so the rows add up to the total by construction.
   let rounds: Row[] | null = null;
-  if (AGENTS.every(([k]) => ran(k))) {
+  if (CORE.every(([k]) => ran(k))) {
     const r1 = Math.min(span("extractor").start, span("news").start);
     const r2 = Math.min(span("risk_analyst").start, span("macro_reviewer").start);
     const uw = span("underwriter");
+    const ck = ran("critic") ? span("critic") : null;
+    const rv = ran("revision") ? span("revision") : null;
+    const last = rv ? rv.start + rv.len : ck ? ck.start + ck.len : uw.start + uw.len;
     rounds = [
       { label: "Before the agents start", note: "Check SEC for the latest 10-K and look for a saved report", t: r1 },
       { label: "Level 1: Filing ingest and News, side by side", note: "Ends when the slower of the two finishes", t: r2 - r1 },
       { label: "Level 2: Risk analyst and Macro reviewer, side by side", note: "Ends when the slower of the two finishes", t: uw.start - r2 },
-      { label: "Level 3: Underwriter writes the memo", note: "Includes a revision when the critic finds untraceable figures", t: uw.len },
-      { label: "After: send the report back", t: total - uw.start - uw.len },
+      { label: "Level 3: Underwriter writes the memo", t: (ck ? ck.start : uw.start + uw.len) - uw.start },
+      ...(ck ? [{ label: "Level 4: Critic checks every figure", note: "No LLM: compares each $ and % figure with the SEC data and analyst notes", t: (rv ? rv.start : last) - ck.start }] : []),
+      ...(rv ? [{ label: "Level 5: Underwriter revises the memo", note: "The critic found figures it couldn't trace", t: last - rv.start }] : []),
+      { label: "After: send the report back", note: rv ? "Includes the critic's re-check of the revision" : undefined, t: total - last },
     ];
   }
 

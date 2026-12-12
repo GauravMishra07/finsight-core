@@ -32,6 +32,11 @@ export default function ReportView() {
   const [progress, setProgress] = useState<ProgressEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("Dashboard");
+  // Header link: open the memo and scroll to the first figure the critic couldn't trace (highlighted there).
+  const showUntraced = () => {
+    setTab("Memo");
+    setTimeout(() => document.querySelector(".untraced")?.scrollIntoView({ behavior: "smooth", block: "center" }), 50);
+  };
   const [chatOpen, setChatOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [chatW, setChatW] = useState(CHAT_DEFAULT);
@@ -125,7 +130,7 @@ export default function ReportView() {
               {report.savedAt ? ` · generated ${new Date(report.savedAt).toLocaleString()}` : ""}
               {report.sample && " · pre-generated sample, Re-run for a live analysis"}
             </p>
-            {report.verification && <VerificationLine v={report.verification} />}
+            {report.verification && <VerificationLine v={report.verification} onShow={showUntraced} />}
             {report.company_overview && <p className="mt-2 max-w-3xl text-sm text-ink-2">{report.company_overview}</p>}
           </div>
           <div className="flex flex-wrap gap-2">
@@ -172,7 +177,7 @@ export default function ReportView() {
           {tab === "Dashboard" && <Dashboard metrics={report.financial_metrics ?? {}} />}
           {tab === "Memo" && (
             <article className="max-w-3xl rounded-lg border border-line bg-surface p-4 sm:p-8 print:border-0 print:p-0">
-              <Markdown>{memo}</Markdown>
+              <Markdown highlight={report.verification?.ungrounded}>{memo}</Markdown>
             </article>
           )}
           {tab === "Macro & risk" && (
