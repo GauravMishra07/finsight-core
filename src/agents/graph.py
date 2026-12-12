@@ -5,6 +5,7 @@ from src.agents.extractor import extractor_node
 from src.agents.risk_analyst import risk_analyst_node
 from src.agents.macro_reviewer import macro_reviewer_node, news_node, filing_search
 from src.agents.underwriter import underwriter_node
+from src.agents.critic import critic_node, route_after_critic
 from config.logger import setup_logger
 from config import telemetry
 
@@ -32,7 +33,8 @@ def build_finsight_graph():
     Constructs and compiles the FinSight multi-agent workflow graph.
     
     Flow:
-    [Start] -> (Extractor + filing search || News) -> (Risk Analyst || Macro Reviewer) -> Underwriter -> [END]
+    [Start] -> (Extractor + filing search || News) -> (Risk Analyst || Macro Reviewer) -> Underwriter -> Critic
+    Critic -> Underwriter (revise, bounded) | [END]
     """
     logger.info("Initializing FinSight multi-agent StateGraph...")
 
@@ -41,7 +43,8 @@ def build_finsight_graph():
 
     # 2. Register Nodes (Agents)
     for name, fn in [("extractor", _extract_and_search), ("news", news_node), ("risk_analyst", risk_analyst_node),
-                     ("macro_reviewer", macro_reviewer_node), ("underwriter", underwriter_node)]:
+                     ("macro_reviewer", macro_reviewer_node), ("underwriter", underwriter_node),
+                     ("critic", critic_node)]:
         workflow.add_node(name, _timed(name, fn))
 
     # 3. Define Edges
@@ -56,7 +59,10 @@ def build_finsight_graph():
     workflow.add_edge(["extractor", "news"], "macro_reviewer")
     # Step 3: one underwriter run, after both
     workflow.add_edge(["risk_analyst", "macro_reviewer"], "underwriter")
-    workflow.add_edge("underwriter", END)
+    # Step 4+: the critic checks the memo's figures and verdict; problems send it back to the underwriter
+    # (at most critic.MAX_REVISIONS times), which then revises its own draft instead of starting over.
+    workflow.add_edge("underwriter", "critic")
+    workflow.add_conditional_edges("critic", route_after_critic, {"revise": "underwriter", "done": END})
     
     logger.info("Graph edges connected. Compiling state network...")
     

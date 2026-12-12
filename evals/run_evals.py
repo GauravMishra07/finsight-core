@@ -159,7 +159,8 @@ def memo_suite(tickers, states, repeats, use_judge):
     async def target(inputs):
         s = states[inputs["ticker"]]
         # Re-run only the underwriter for stability: it isolates the verdict's randomness from news/RAG drift.
-        reruns = [await asyncio.to_thread(underwriter_node, s) for _ in range(repeats - 1)]
+        # verification=None: a fresh draft each time, not a revision of the cached memo.
+        reruns = [await asyncio.to_thread(underwriter_node, {**s, "verification": None}) for _ in range(repeats - 1)]
         return {"memo": s["final_memo"], "financial_metrics": s["financial_metrics"],
                 "risk_analysis": s.get("risk_analysis") or "", "macro_analysis": s.get("macro_analysis") or "",
                 "evidence": s.get("evidence") or [],
