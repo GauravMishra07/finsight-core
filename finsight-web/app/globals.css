@@ -161,3 +161,12 @@ body {
 .tour-bar { width: 100%; }
 @media (prefers-reduced-motion: no-preference) { .tour-bar { animation: tour-bar 6s linear both; } }
 @keyframes tour-bar { from { width: 0; } }
+/* Landing on phones: sparkline draws in, the stack line scrolls by itself (static and swipeable under reduced motion). */
+.marquee-mask { mask-image: linear-gradient(to right, transparent, black 12%, black 88%, transparent); }
+@media (prefers-reduced-motion: no-preference) {
+  .draw { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 1.4s ease-out 0.2s forwards; }
+  .marquee { animation: marquee 28s linear infinite; }
+}
+@media (prefers-reduced-motion: reduce) { .marquee-mask { overflow-x: auto; } }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+@keyframes marquee { to { transform: translateX(-50%); } }
