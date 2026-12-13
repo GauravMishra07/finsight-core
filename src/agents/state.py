@@ -25,4 +25,5 @@ class AgentState(TypedDict):
     
     final_memo: Optional[str]
     verification: Optional[Dict[str, Any]]  # critic: {grounding, ungrounded, issues, revisions}
+    best_draft: Optional[Dict[str, Any]]  # critic's best-scoring memo so far; never sent to the UI
     errors: Annotated[List[str], operator.add]

@@ -71,7 +71,9 @@ export default function Home() {
         and drafts an underwriting memo you can question, edit and export.
       </p>
 
+      {/* action + name="t": a submit before the JS has loaded still reaches the report (plain GET /report?t=...). */}
       <form
+        action="/report"
         onSubmit={(e) => {
           e.preventDefault();
           go(q);
@@ -83,6 +85,8 @@ export default function Home() {
             <span className="sr-only">Ticker or company name</span>
             <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" aria-hidden />
             <input
+              name="t"
+              required
               value={q}
               onChange={(e) => {
                 setQ(e.target.value);
@@ -130,9 +134,11 @@ export default function Home() {
             </ul>
           )}
         </div>
+        {/* aria-disabled, not disabled: a disabled submit button blocks Enter before the JS has loaded; go() and the
+            input's required already stop empty searches. */}
         <button
-          disabled={!q.trim()}
-          className="flex h-12 items-center justify-center gap-2 rounded-lg bg-accent px-5 font-medium text-white disabled:opacity-50"
+          aria-disabled={!q.trim()}
+          className="flex h-12 items-center justify-center gap-2 rounded-lg bg-accent px-5 font-medium text-white aria-disabled:opacity-50"
         >
           Generate memo <ArrowRight size={16} aria-hidden />
         </button>
@@ -140,13 +146,14 @@ export default function Home() {
 
       <div className="mt-4 flex flex-wrap gap-2">
         {PRESETS.map(([t, name]) => (
-          <button
+          // A link, not a button: a click before the JS has loaded still navigates (a button's click would be lost).
+          <Link
             key={t}
-            onClick={() => go(t)}
+            href={`/report?t=${t}`}
             className="rounded-full border border-line bg-surface px-3 py-1.5 text-sm hover:border-accent"
           >
             <span className="font-semibold">{t}</span> <span className="text-muted">{name}</span>
-          </button>
+          </Link>
         ))}
       </div>
       <p className="mt-2 text-xs text-muted">

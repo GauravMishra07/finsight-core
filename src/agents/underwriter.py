@@ -3,6 +3,7 @@ from src.agents.state import AgentState
 from config.logger import setup_logger
 from config.llm import chat
 from src.agents.risk_analyst import prompt_metrics
+from src.agents.grounding import key_ratios
 
 logger = setup_logger(__name__)
 
@@ -44,6 +45,10 @@ def underwriter_node(state: AgentState) -> dict:
     1. Financial Metrics:
     {prompt_metrics(metrics)}
 
+    1b. Key ratios, computed exactly from the metrics above. Quote these; never compute your own ratios,
+    margins or growth rates, and name the fiscal year of every figure you give:
+    {key_ratios(metrics)}
+
     2. Internal Risk Analysis:
     {risk_analysis}
 
@@ -75,7 +80,8 @@ def underwriter_node(state: AgentState) -> dict:
             {"role": "assistant", "content": draft},
             {"role": "user", "content": "A reviewer checked your memo against the inputs and found these problems:\n"
              + "\n".join(f"- {i}" for i in issues)
-             + "\nReturn the full corrected memo in the same format. Change only what these problems require."},
+             + "\nReturn the full corrected memo in the same format. Fix each listed figure using the value given "
+               "for it (or remove it where told to); keep every other sentence exactly as it is."},
         ]
 
     try:

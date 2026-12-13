@@ -31,5 +31,8 @@ class Settings:
     app_url: str = os.getenv("APP_URL", "http://localhost:3000").rstrip("/")  # where reset links point
     production: bool = bool(os.getenv("RENDER"))  # Secure cookies, no dev fallbacks
 
+    # SEC requires "Name email" as the User-Agent. Read here (not where it's used) so .env is loaded first.
+    edgar_identity: str = os.getenv("EDGAR_IDENTITY", "FinSight Agentic RAG (admin@finsight.local)")
+
 # Export a single instance to be used across the app
 settings = Settings()

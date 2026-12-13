@@ -1,6 +1,5 @@
 # src/mcp/tools/edgar_client.py
 # Direct SEC client (requests only). Replaces edgartools, whose pandas/pyarrow imports cost ~100 MB of Render's 512 MB.
-import os
 import gc
 import re
 import time
@@ -9,6 +8,7 @@ from typing import NamedTuple, Optional
 import requests
 
 from config.logger import setup_logger
+from config.settings import settings
 from config.telemetry import step
 
 logger = setup_logger(__name__)
@@ -52,9 +52,7 @@ class EdgarDataClient:
         SEC requires a declared identity (Name + real email) as the User-Agent.
         Set EDGAR_IDENTITY in your .env and on Render.
         """
-        self.identity = identity or os.environ.get(
-            "EDGAR_IDENTITY", "FinSight Agentic RAG (admin@finsight.local)"
-        )
+        self.identity = identity or settings.edgar_identity
         self._session = requests.Session()
         self._session.headers["User-Agent"] = self.identity
         self._tickers: Optional[list] = None   # [(TICKER, cik, title)], loaded once
