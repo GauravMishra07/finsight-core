@@ -127,3 +127,37 @@ body {
   .chat .md table { font-size: 0.85rem; }
   .chat .md th, .chat .md td { padding: 0.4rem 0.65rem; }
 }
+
+/* Landing page motion. CSS-only (scroll-driven), so the static HTML is fully visible before hydration
+   and in browsers without animation-timeline; everything stops under prefers-reduced-motion. */
+.text-gradient {
+  background: linear-gradient(100deg, var(--accent), #8b5cf6 55%, var(--s2));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.hero-stage { perspective: 1800px; }
+.spotlight { background: radial-gradient(22rem circle at var(--mx, 50%) var(--my, -30%), color-mix(in srgb, var(--accent) 12%, transparent), transparent 70%), var(--surface); }
+.word-in { animation: word-in 0.5s cubic-bezier(.2,.7,.2,1) both; }
+@keyframes word-in { from { opacity: 0; transform: translateY(0.4em); filter: blur(6px); } }
+@media (prefers-reduced-motion: no-preference) {
+  .float-a { animation: float 7s ease-in-out infinite; }
+  .float-b { animation: float 8s ease-in-out -3s infinite; }
+  .pulse-dot { animation: pulse-dot 1.6s ease-in-out infinite; }
+  @supports (animation-timeline: view()) {
+    .reveal { animation: reveal linear both; animation-timeline: view(); animation-range: entry 0% entry 40%; }
+    .hero-tilt { animation: hero-tilt linear both; animation-timeline: scroll(); animation-range: 0px 520px; }
+    .fan-l { animation: fan-l linear both; animation-timeline: scroll(); animation-range: 0px 520px; }
+    .fan-r { animation: fan-r linear both; animation-timeline: scroll(); animation-range: 0px 520px; }
+  }
+}
+@media (prefers-reduced-motion: reduce) { .word-in { animation: none; } }
+@keyframes float { 50% { transform: translateY(-10px); } }
+@keyframes pulse-dot { 50% { opacity: 0.35; } }
+@keyframes reveal { from { opacity: 0; transform: translateY(28px); } }
+@keyframes hero-tilt { from { transform: rotateX(16deg) scale(0.94); } to { transform: none; } }
+@keyframes fan-l { from { transform: translateX(6%) rotate(-2deg); } to { transform: translateX(-8%) rotate(-7deg); } }
+@keyframes fan-r { from { transform: translateX(-6%) rotate(2deg); } to { transform: translateX(8%) rotate(7deg); } }
+.tour-bar { width: 100%; }
+@media (prefers-reduced-motion: no-preference) { .tour-bar { animation: tour-bar 6s linear both; } }
+@keyframes tour-bar { from { width: 0; } }

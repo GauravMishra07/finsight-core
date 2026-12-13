@@ -24,10 +24,11 @@ export default function ServerStatus() {
       onClick={s === "offline" ? ping : undefined}
       disabled={s !== "offline"}
       aria-live="polite"
+      title={LABEL[s]}
       className="flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-1 text-xs text-ink-2 enabled:hover:bg-surface-2"
     >
       <span className={`size-2 rounded-full ${DOT[s]}`} aria-hidden />
-      <span className="max-w-[46vw] truncate">{LABEL[s]}</span>
+      <span className="sr-only max-w-[46vw] truncate sm:not-sr-only">{LABEL[s]}</span>
     </button>
   );
 }
