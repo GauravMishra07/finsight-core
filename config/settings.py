@@ -20,5 +20,8 @@ class Settings:
     
     redis_url: str = os.getenv("REDIS_URL", "redis://localhost:6379")
 
+    # SEC requires "Name email" as the User-Agent. Read here (not where it's used) so .env is loaded first.
+    edgar_identity: str = os.getenv("EDGAR_IDENTITY", "FinSight Agentic RAG (admin@finsight.local)")
+
 # Export a single instance to be used across the app
 settings = Settings()

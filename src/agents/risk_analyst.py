@@ -1,5 +1,4 @@
 # src/agents/risk_analyst.py
-import os
 import json
 import gc
 import threading
@@ -20,7 +19,7 @@ from bs4 import BeautifulSoup
 
 logger = setup_logger(__name__)
 
-IDENTITY = os.environ.get("EDGAR_IDENTITY", "FinSight Agentic RAG (admin@finsight.local)")
+IDENTITY = settings.edgar_identity
 
 # Each metric tries several tags, because companies tag the same thing differently.
 # (label, source, [tags in priority order], is_flow)

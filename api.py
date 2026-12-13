@@ -216,6 +216,7 @@ def _analyze(request: AnalyzeRequest, events: queue.Queue | None = None) -> dict
             final_state.pop("evidence", None)  # eval-only context, ~20 KB
             final_state.pop("filing_context", None)  # macro inputs, already inside evidence
             final_state.pop("news", None)
+            final_state.pop("best_draft", None)  # the critic's working copy of the memo
             if key and not final_state.get("errors"):  # never cache a degraded report; a retry may fix it
                 _report_cache.set(key, final_state)
             return final_state # includes "errors" so the UI can show them as warnings
