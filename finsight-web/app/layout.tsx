@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Landmark } from "lucide-react";
 import ServerStatus from "@/components/ServerStatus";
 import ThemeToggle from "@/components/ThemeToggle";
+import UserMenu from "@/components/UserMenu";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -34,6 +35,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
             <div className="flex items-center gap-2">
               <ServerStatus />
               <ThemeToggle />
+              <UserMenu />
             </div>
           </div>
         </header>

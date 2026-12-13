@@ -1,5 +1,6 @@
 import type { Metrics, Report } from "./finance";
 import { parseSSE } from "./sse";
+import { authFetch } from "./auth";
 
 const BASE = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000/api/v1").replace(/\/$/, "");
 const HEALTH = BASE.replace(/\/api\/v1$/, "") + "/health";
@@ -18,11 +19,12 @@ async function failure(res: Response): Promise<Error> {
   return new Error(typeof detail === "string" ? detail : `Server returned ${res.status}`);
 }
 
-async function call<T>(url: string, init: RequestInit, timeoutMs: number): Promise<T> {
+async function call<T>(url: string, init: RequestInit, timeoutMs: number, signedIn = true): Promise<T> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { ...init, signal: ctrl.signal, headers: { "Content-Type": "application/json" } });
+    const req = { ...init, signal: ctrl.signal, headers: { "Content-Type": "application/json" } };
+    const res = await (signedIn ? authFetch(url, req) : fetch(url, req));
     if (!res.ok) throw await failure(res);
     return (await res.json()) as T;
   } catch (e) {
@@ -33,7 +35,7 @@ async function call<T>(url: string, init: RequestInit, timeoutMs: number): Promi
 }
 
 /** Render's free tier sleeps after 15 min idle; one ping wakes it (~50 s). */
-export const wake = () => call<{ status: string }>(HEALTH, { method: "GET" }, 90_000).then(() => true);
+export const wake = () => call<{ status: string }>(HEALTH, { method: "GET" }, 90_000, false).then(() => true);
 
 /** Pre-generated report shipped with the site (scripts/build_samples.py), or null. Opens presets instantly while the backend sleeps. */
 export const getSample = (ticker: string): Promise<Report | null> =>
@@ -50,7 +52,7 @@ async function analyzeStream(key: string, fresh: boolean, onProgress: (e: Progre
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 240_000);
   try {
-    const res = await fetch(`${BASE}/analyze/stream`, { method: "POST", body, signal: ctrl.signal, headers: { "Content-Type": "application/json" } });
+    const res = await authFetch(`${BASE}/analyze/stream`, { method: "POST", body, signal: ctrl.signal, headers: { "Content-Type": "application/json" } });
     // Backend from before streaming existed (e.g. mid-deploy): same report, just no live progress.
     if (res.status === 404) return await call<Report>(`${BASE}/analyze`, { method: "POST", body }, 180_000);
     if (!res.ok || !res.body) throw await failure(res);

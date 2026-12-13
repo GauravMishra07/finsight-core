@@ -20,3 +20,6 @@ langchain-pinecone>=0.2.13
 #langchain-openai
 langchain-groq
 ddgs
+psycopg[binary,pool]>=3.2  # accounts DB (Neon Postgres)
+argon2-cffi                # password hashing
+redis                      # rate limits / token versions (Upstash)

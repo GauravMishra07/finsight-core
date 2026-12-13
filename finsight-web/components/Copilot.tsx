@@ -2,7 +2,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Bot, Copy, Loader2, Maximize2, Minimize2, SendHorizontal, Trash2, X } from "lucide-react";
 import Markdown from "./Markdown";
+import Link from "next/link";
 import { chat, type ChatMsg } from "@/lib/api";
+import { LOGIN_REQUIRED } from "@/lib/auth";
 import { getChat, saveChat } from "@/lib/store";
 import type { Report } from "@/lib/finance";
 
@@ -159,7 +161,20 @@ export default function Copilot({ report, open, onClose, width, onResize }: {
             <Loader2 size={14} className="animate-spin" aria-hidden /> Searching the filing…
           </div>
         )}
-        {err && <p role="alert" className="rounded-md border border-crit/40 bg-crit/10 px-3 py-2 text-sm">{err}</p>}
+        {err && (
+          <p role="alert" className="rounded-md border border-crit/40 bg-crit/10 px-3 py-2 text-sm">
+            {err === LOGIN_REQUIRED ? (
+              <>
+                The copilot needs an account.{" "}
+                <Link href={`/login?next=${encodeURIComponent(location.pathname + location.search)}`} className="font-medium text-accent underline">
+                  Log in
+                </Link>
+              </>
+            ) : (
+              err
+            )}
+          </p>
+        )}
         <div ref={end} />
       </div>
 
