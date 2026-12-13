@@ -168,6 +168,9 @@ function LoginForm() {
           <>Already have an account? <button onClick={() => switchTo("login")} className="text-accent hover:underline">Log in</button></>
         )}
       </p>
+      <p className="mt-4 text-center text-xs text-muted">
+        By continuing you agree to how we handle your data in our <a href="/privacy" className="hover:text-ink hover:underline">privacy policy</a>.
+      </p>
     </main>
   );
 }
