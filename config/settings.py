@@ -24,7 +24,7 @@ class Settings:
     # --- Accounts (src/auth) ---
     database_url: str = os.getenv("DATABASE_URL", "")  # Neon pooled connection string
     # Comma-separated signing secrets: the first signs, all verify, so a secret can be rotated without logging anyone out.
-    jwt_secrets: list[str] = [s.strip() for s in os.getenv("JWT_SECRETS", os.getenv("JWT_SECRET", "")).split(",") if s.strip()]
+    jwt_secrets: list[str] = [s.strip() for s in (os.getenv("JWT_SECRETS") or os.getenv("JWT_SECRET") or os.getenv("JWT_SECRET_KEY") or "").split(",") if s.strip()]
     google_client_id: str = os.getenv("GOOGLE_CLIENT_ID", "")
     brevo_api_key: str = os.getenv("BREVO_API_KEY", "")
     mail_from: str = os.getenv("MAIL_FROM", "")
