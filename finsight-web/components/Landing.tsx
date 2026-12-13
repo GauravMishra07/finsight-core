@@ -38,7 +38,7 @@ const SECURITY = [
   { icon: Zap, title: "Fast", body: "Agents run in parallel; filings and financials are cached so repeat reports open quickly." },
 ];
 
-const WORDS = ["Microsoft", "Apple", "NVIDIA", "any US company"];
+const WORDS = ["any US company", "Microsoft", "Apple", "NVIDIA"]; // the general claim first, then examples
 const STACK = ["SEC EDGAR + XBRL", "LangGraph agents", "Pinecone retrieval", "Groq-hosted open models", "Postgres (Neon)", "Redis (Upstash)", "Argon2id passwords", "Rotating refresh tokens"];
 
 const primary = "inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-accent px-5 font-medium text-white shadow-lg shadow-accent/25 transition hover:-translate-y-0.5 hover:opacity-95 active:scale-[0.97]";
@@ -418,14 +418,14 @@ export default function Landing() {
           <p className="mx-auto inline-flex items-center gap-1.5 rounded-full border border-line bg-surface/80 px-3 py-1 text-xs font-medium text-ink-2 backdrop-blur">
             <Sparkles size={13} className="text-accent" aria-hidden /> AI credit underwriting<span className="hidden sm:inline"> for research and credit teams</span>
           </p>
-          <h1 className="mx-auto mt-5 max-w-4xl text-[2rem] font-semibold leading-[1.1] tracking-tight sm:text-6xl sm:leading-[1.08]">
+          <h1 className="mx-auto mt-5 max-w-5xl text-[2rem] font-semibold leading-[1.1] tracking-tight sm:text-6xl sm:leading-[1.08]">
             Underwrite <Rotator />
-            <br className="hidden sm:block" /> before your coffee gets cold.
+            <br className="hidden sm:block" /> with a credit memo you can defend.
           </h1>
           <p className="mx-auto mt-4 max-w-2xl text-ink-2 sm:mt-6 sm:text-lg">
-            Hundreds of pages of SEC 10-K in, one defensible credit call out.
+            Hundreds of pages of SEC 10-K in, a clear credit verdict out.
             <span className="hidden sm:inline">
-              {" "}FinSight pulls five years of audited financials, weighs the news and the competition, and drafts a memo with a clear verdict,
+              {" "}FinSight pulls five years of audited financials, weighs the news and the competition, and drafts the memo with
               every figure traced back to its source.
             </span>
           </p>
