@@ -1,13 +1,23 @@
 # src/agents/critic.py
 """Critic: checks the underwriter's memo with deterministic rules (no LLM, so it costs no tokens) and sends it
-back for one revision when it finds problems. The same checks score memos in evals (numeric_grounding)."""
-from src.agents.grounding import headings_present, numeric_grounding, verdict_from_memo
+back for revision when it finds problems. Each figure is checked against what its own sentence says it is (see
+grounding.check_figures), and the feedback names the correct value, so the revision can fix it rather than guess."""
+from src.agents.grounding import check_figures, headings_present, verdict_from_memo
 from src.agents.state import AgentState
 from config.logger import setup_logger
 
 logger = setup_logger(__name__)
 
-MAX_REVISIONS = 1  # each revision is one more underwriter call (~4k Groq tokens of the free 200k/day)
+MAX_REVISIONS = 2  # each revision is one more underwriter call (~4k Groq tokens of the free 200k/day)
+
+
+def _issue(p: dict) -> str:
+    raw, sentence = (t.replace(" ", " ") for t in (p["raw"], p["sentence"]))
+    if p["expected"]:
+        fix = f"the inputs give {'; '.join(p['expected'])}. Replace it with the value this sentence means."
+    else:
+        fix = "nothing in the inputs supports it. Remove it, or say plainly that the data doesn't cover it."
+    return f'"{raw}" in "{sentence}": {fix}'
 
 
 def critic_node(state: AgentState) -> dict:
@@ -16,21 +26,33 @@ def critic_node(state: AgentState) -> dict:
     if not memo:  # the underwriter failed; its error is already in `errors`
         return {}
 
-    # Exactly what the underwriter saw: metrics (plus ratios and growth derived from them) and the two analyses.
-    score, ungrounded = numeric_grounding(memo, state.get("financial_metrics") or {},
-                                          [state.get("risk_analysis") or "", state.get("macro_analysis") or ""])
-    issues = []
-    if ungrounded:
-        issues.append("These figures are not in the financial metrics or analyst reports, and don't follow from "
-                      f"them as a ratio or growth rate: {', '.join(dict.fromkeys(u.replace(chr(0x202f), ' ') for u in ungrounded))}. Replace each with "
-                      "the correct figure from the inputs, or remove it.")
+    # Exactly what the underwriter saw: the metrics (and ratios derived from them) and the two analyses.
+    score, problems = check_figures(memo, state.get("financial_metrics") or {},
+                                    [state.get("risk_analysis") or "", state.get("macro_analysis") or ""])
+    structure = []
     if headings_present(memo) < 1:
-        issues.append("Use exactly the four required ## headings.")
+        structure.append("Use exactly the four required ## headings.")
     if verdict_from_memo(memo) is None:
-        issues.append("Under '## Final Underwriting Recommendation', state exactly one verdict: Approve, Review or Decline.")
-    if issues:
-        logger.info(f"[Critic] {len(issues)} issue(s) after {revisions} revision(s): {issues}")
-    return {"verification": {"grounding": score, "ungrounded": ungrounded, "issues": issues, "revisions": revisions}}
+        structure.append("Under '## Final Underwriting Recommendation', state exactly one verdict: Approve, Review or Decline.")
+    issues = [_issue(p) for p in problems] + structure
+    verification = {"grounding": score, "ungrounded": [p["raw"] for p in problems], "issues": issues,
+                    "revisions": revisions}
+
+    # Keep the best version seen: a revision that makes things worse is dropped, and the next one (if any)
+    # starts again from the better draft. Structure first (a missing verdict breaks the UI), then grounding.
+    rank = [not structure, 1.0 if score is None else score]
+    best = state.get("best_draft")
+    if best is None or rank >= best["rank"]:
+        best = {"rank": rank, "memo": memo, "verification": verification}
+    out = {"verification": verification, "best_draft": best}
+    if best["memo"] != memo:
+        logger.info(f"[Critic] Revision {revisions} scored {rank}, worse than {best['rank']}: keeping the earlier draft")
+        out["final_memo"] = best["memo"]
+        out["verification"] = {**best["verification"], "revisions": revisions}
+    if out["verification"]["issues"]:
+        logger.info(f"[Critic] {len(out['verification']['issues'])} issue(s) after {revisions} revision(s): "
+                    f"{out['verification']['issues']}")
+    return out
 
 
 def route_after_critic(state: AgentState) -> str:

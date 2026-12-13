@@ -1,0 +1,97 @@
+# tests/test_grounding.py — offline: the critic's figure checks (src/agents/grounding.check_figures, key_ratios).
+# Run: .venv/Scripts/python -m tests.test_grounding
+from src.agents.grounding import check_figures, key_ratios
+
+
+def h(*pairs):
+    return [{"fy": fy, "end": "", "val": v} for fy, v in pairs]
+
+
+M = {
+    "Revenue": {"value": "$200", "history": h(("2022", 100e9), ("2026", 200e9))},
+    "EBITDA": {"value": "$80", "history": h(("2022", 41.7e9), ("2026", 80e9))},
+    "Total Liabilities": {"value": "$50", "history": h(("2022", 60e9), ("2026", 50e9))},
+    "Stockholders Equity": {"value": "$150", "history": h(("2022", 50e9), ("2026", 150e9))},
+    "Market Cap": {"value": "$3,000,000,000,000", "history": []},
+}
+
+
+def bad(memo, ctx=()):
+    return [p["raw"] for p in check_figures(memo, M, list(ctx))[1]]
+
+
+def test_wrong_historical_margin_is_caught_with_the_right_value():
+    score, probs = check_figures("EBITDA margin rose from 51% in 2022 to 40% in 2026.", M, [])
+    assert [p["raw"] for p in probs] == ["51%"] and score == 0.5
+    assert probs[0]["expected"][0] == "EBITDA / Revenue (FY2022) = 41.7%"  # closest first: the value it should be
+
+
+def test_correct_figures_pass():
+    assert bad("EBITDA margin was 41.7% in FY2022 and 40% in FY2026.") == []
+    assert bad("Revenue doubled, up 100% since 2022, to $200 billion.") == []  # growth + latest value
+    assert bad("| **Revenue** | $100.0 B | $200.0 B |") == []  # a table row: its years are in the header row
+    assert bad("Equity exceeds liabilities by $100 B, and by 200%.") == []  # gaps between two metrics
+    assert bad("Market capitalization is $3.0 trillion.") == []  # no history: its one value
+    assert bad("Equity rose 199% since 2022.") == []  # 200% rounded down is within tolerance
+    assert bad("EBITDA margin stays above 35%.") == []  # a threshold the data satisfies
+    assert bad("Analysts flagged a $7 billion fine.", ["regulators fined it $7 billion"]) == []  # analysts' figure
+    # a margin and a balance-sheet ratio in one sentence: the ratio isn't forced to be "over Revenue"
+    assert bad("Margins are strong (EBITDA margin 40% in 2026) and Liabilities/Equity is 33.3%.") == []
+    assert bad("EBITDA margin 40% in 2026 and Liabilities/Equity is 45%.") == ["45%"]  # still checks it
+    # Coincidence guard: across the whole sentence, Equity / Revenue (FY2022) is exactly 50%, but the figure is
+    # checked against its own clause's metrics (EBITDA margin = 41.7%), not ones named elsewhere in the sentence.
+    assert bad("EBITDA margin rose from 50% in 2022, and the balance sheet is solid (Liabilities/Equity 0.33).") == ["50%"]
+    assert bad("EBITDA has trended down, reaching $80 B (40% of revenue) in FY2026.") == []  # subject in another clause
+    # a nested list: the metric is in the parent bullet, the year and figure on the child line
+    assert bad("- **EBITDA margin (EBITDA / Revenue):**\n  - FY2022: **41.7 %**\n  - FY2026: **40.0 %**") == []
+    assert bad("- **EBITDA margin:**\n  - FY2022: **51 %**") == ["51 %"]  # ...and still checked against it
+    # "net‑income" with a non-breaking hyphen still names Net Income; a full sentence never borrows the line above
+    M2 = {**M, "Net Income": {"value": "$1", "history": h(("2022", 20e9), ("2026", 9.46e9))}}
+    memo = "- Equity and liabilities are stable.\nThe decline shows in net\u2011income growth (\u221252.7 % FY2022\u2192FY2026)."
+    assert check_figures(memo, M2, []) == (1.0, [])
+    _, probs = check_figures(memo.replace("52.7", "50.7"), M2, [])
+    assert probs[0]["expected"][0] == "Net Income growth FY2022→FY2026 = -52.7%"  # the right hint, not an equity ratio
+
+
+def test_bank_style_figures():
+    M3 = {"Revenue": {"value": "$1", "history": h(("2023", 100e9), ("2024", 110e9), ("2025", 113.08e9))},
+          "Net Income": {"value": "$1", "history": h(("2023", 29.3e9), ("2024", 33e9), ("2025", 35.4e9))},
+          "Total Liabilities": {"value": "$1", "history": h(("2025", 3740e9))},
+          "Stockholders Equity": {"value": "$1", "history": h(("2025", 333.6e9))}}
+    ok = lambda memo: check_figures(memo, M3, [])[1] == []  # noqa: E731
+    assert ok("Liabilities / Equity was 11.21x (1,121.1 %) in FY2025.")  # thousands separator in a percent
+    assert ok("Revenue grew sharply FY2023→FY2024 (+10.0 %), slowing to +2.8 % YoY.")  # YoY step not named by year
+    assert ok("Net margin stabilized around the low-30 % range.")  # approximate wording (31.3%)
+    assert not ok("Net margin stabilized around 40 %.")  # ...but not anything
+
+
+def test_margin_clause_only_matches_margins():
+    # EBITDA grew 91.8% FY2022→FY2026; "margin ... roughly 92%" must still fail (the 2026 margin is 40%)
+    assert bad("EBITDA margin was roughly 92% in 2026.") == ["92%"]
+
+
+def test_wrong_or_unsupported_figures_fail():
+    assert bad("EBITDA margin stays above 45%.") == ["45%"]  # threshold the data doesn't meet
+    assert bad("Revenue was $250 billion in 2026.") == ["$250 billion"]
+    assert bad("Fined $7 billion last year.") == ["$7 billion"]  # in no input at all
+    assert check_figures("Fined $7 billion.", M, [])[1][0]["expected"] == []  # nothing to suggest: remove it
+
+
+def test_hypotheticals_and_proposed_terms_are_not_checked():
+    assert check_figures("A stress scenario with a 10-20% revenue decline.", M, []) == (None, [])
+    assert check_figures("Covenant: minimum EBITDA margin of 8%.", M, []) == (None, [])
+
+
+def test_key_ratios_by_year():
+    text = key_ratios(M)
+    assert "EBITDA margin (EBITDA / Revenue): FY2022 41.7%, FY2026 40.0%" in text
+    assert "Liabilities / Equity: FY2022 1.20x (120.0%), FY2026 0.33x (33.3%)" in text
+    assert "Revenue growth: FY2022→FY2026 +100.0%" in text
+    assert key_ratios({}) == "Not available."
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+    print("grounding: all checks passed")

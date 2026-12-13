@@ -84,6 +84,7 @@ def test_critic_sends_bad_memo_back_once():
     run = telemetry.start_run()
     out = _run_with_underwriter(underwriter)
     assert len(calls) == 2 and calls[0] is None and "$12 billion" in calls[1][0]  # issue named the figure
+    assert "Revenue = $10.0B" in calls[1][0]  # ...and the value the inputs give for it
     t = telemetry.summary(run)  # the revision is its own node, after the critic's first check
     assert {"underwriter", "critic", "revision"} <= set(t["nodes"])
     assert t["node_start_ms"]["underwriter"] <= t["node_start_ms"]["critic"] <= t["node_start_ms"]["revision"]
@@ -102,11 +103,29 @@ def test_critic_stops_after_max_revisions():
 
     out = _run_with_underwriter(underwriter)
     assert len(calls) == 1 + MAX_REVISIONS  # bounded: no infinite loop
-    assert out["verification"]["issues"] and out["verification"]["revisions"] == 1
+    assert out["verification"]["issues"] and out["verification"]["revisions"] == MAX_REVISIONS
+
+
+def test_critic_keeps_the_better_draft():
+    calls = []
+
+    def underwriter(state):
+        v = state.get("verification") or {}
+        calls.append(state.get("final_memo"))
+        if not v.get("issues"):
+            return {"final_memo": GOOD + " Revenue $12 billion."}  # one wrong figure
+        # every revision gets worse: two wrong figures and no verdict
+        return {"final_memo": "Revenue $12 billion, assets $99 billion.", "verification": {**v, "revisions": v["revisions"] + 1}}
+
+    out = _run_with_underwriter(underwriter)
+    assert out["final_memo"] == GOOD + " Revenue $12 billion."  # the first draft won
+    assert calls[1:] == [GOOD + " Revenue $12 billion."] * MAX_REVISIONS  # each revision restarted from the best draft
+    assert out["verification"]["revisions"] == MAX_REVISIONS and out["verification"]["ungrounded"] == ["$12 billion"]
 
 
 if __name__ == "__main__":
     test_graph_runs_three_clean_steps()
     test_critic_sends_bad_memo_back_once()
     test_critic_stops_after_max_revisions()
+    test_critic_keeps_the_better_draft()
     print("graph: all checks passed")
