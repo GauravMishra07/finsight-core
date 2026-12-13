@@ -52,7 +52,14 @@ def require_fetch_header(x_requested_with: str | None = Header(None)):
         raise HTTPException(status_code=403, detail="Missing X-Requested-With header.")
 
 
-router = APIRouter(prefix=PREFIX, tags=["auth"], dependencies=[Depends(require_fetch_header)])
+def require_configured():
+    """Without a signing key, sign-up would save the account and then fail to issue a token (a bare 500)."""
+    if settings.production and not settings.jwt_secrets:
+        logger.error("auth disabled: JWT_SECRET is not set on this server")
+        raise HTTPException(status_code=503, detail="Accounts are not configured on the server yet. Please try again later.")
+
+
+router = APIRouter(prefix=PREFIX, tags=["auth"], dependencies=[Depends(require_fetch_header), Depends(require_configured)])
 
 # Shared across instances and restarts when REDIS_URL is set (config/cache.py).
 login_ip = make_limiter("login_ip", 20, 60)
@@ -103,6 +110,9 @@ def _tx():
     try:
         with connection() as conn:
             yield conn
+    except psycopg.errors.UndefinedTable as e:
+        logger.error(f"auth tables missing, run `python -m scripts.migrate` against DATABASE_URL: {e}")
+        raise HTTPException(status_code=503, detail="Accounts are unavailable right now. Please try again shortly.")
     except (DatabaseUnavailable, PoolTimeout, psycopg.OperationalError) as e:
         logger.error(f"auth database unavailable: {e}")
         raise HTTPException(status_code=503, detail="Accounts are unavailable right now. Please try again shortly.")

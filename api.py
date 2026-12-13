@@ -41,6 +41,10 @@ app.add_middleware(
     allow_credentials=True,  # the refresh cookie on local dev (prod auth calls are same-origin via the Vercel rewrite)
 )
 app.include_router(auth_router)
+# Names only, never values: shows in Render's log which account settings this process actually received.
+logger.info("auth config: " + ", ".join(f"{k}={'set' if v else 'MISSING'}" for k, v in {
+    "JWT_SECRET": settings.jwt_secrets, "DATABASE_URL": settings.database_url, "REDIS_URL": settings.redis_url,
+    "GOOGLE_CLIENT_ID": settings.google_client_id, "BREVO_API_KEY": settings.brevo_api_key, "MAIL_FROM": settings.mail_from}.items()))
 
 # --- Pydantic Data Models ---
 # Ticker or company name ("MSFT", "BRK.B", "Procter & Gamble").

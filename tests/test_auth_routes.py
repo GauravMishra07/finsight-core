@@ -251,6 +251,30 @@ def test_redis_limits_and_breaker():
         settings.redis_url, cache._redis, cache._down_until = "", None, 0.0
 
 
+def test_missing_jwt_secret_in_production_is_a_503_before_any_write():
+    # The production 500 of 13 Dec: sign-up saved the user, then failed to sign a token.
+    _reset_state()
+    c = _client()
+    settings.production, settings.jwt_secrets = True, []
+    try:
+        r = c.post("/api/v1/auth/signup", json={"email": "nokey@b.co", "password": PW}, headers=H)
+        assert r.status_code == 503, r.text
+        assert _sql("select count(*) from users where email = 'nokey@b.co'")[0][0] == 0
+    finally:
+        settings.production, settings.jwt_secrets = False, ["test-" + "x" * 40]
+
+
+def test_missing_tables_is_a_503():
+    _reset_state()
+    c = _client()
+    _sql("alter table users rename to users_away")
+    try:
+        r = c.post("/api/v1/auth/login", json={"email": "t@b.co", "password": PW}, headers=H)
+        assert r.status_code == 503, r.text
+    finally:
+        _sql("alter table users_away rename to users")
+
+
 if __name__ == "__main__":
     if not URL:
         raise SystemExit("set TEST_DATABASE_URL to a throwaway Postgres")
