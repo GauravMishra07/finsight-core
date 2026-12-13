@@ -22,10 +22,20 @@ let inflight: Promise<boolean | null> | null = null;
 const subs = new Set<() => void>();
 const channel = typeof window !== "undefined" && "BroadcastChannel" in window ? new BroadcastChannel("finsight-auth") : null;
 
+// Not a credential: only lets the page choose "signing you in" over the landing page before /refresh answers
+// (layout.tsx sets data-auth from it before first paint). The cookie decides who is signed in.
+export const HINT = "finsight:signed-in";
+
 function apply(s: Session | null, broadcast = true) {
   token = s?.access_token ?? null;
   user = s?.user ?? null;
   known = true;
+  try {
+    if (s) localStorage.setItem(HINT, "1");
+    else localStorage.removeItem(HINT);
+    if (s) document.documentElement.dataset.auth = "1";
+    else delete document.documentElement.dataset.auth;
+  } catch {}
   clearTimeout(timer);
   if (s) timer = setTimeout(() => void refresh(), Math.max(10, s.expires_in - 60) * 1000);
   subs.forEach((f) => f());
@@ -131,6 +141,8 @@ export async function authFetch(url: string, init: RequestInit = {}): Promise<Re
   }
   return res;
 }
+
+export const currentUser = () => user;
 
 /** The signed-in user; `ready` once the first silent login has answered. */
 export function useUser(): { user: User | null; ready: boolean } {

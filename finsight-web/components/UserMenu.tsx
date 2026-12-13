@@ -9,13 +9,20 @@ const pill = "flex items-center gap-1.5 rounded-full border border-line bg-surfa
 export default function UserMenu() {
   const { user, ready } = useUser();
   const path = usePathname();
-  if (!ready || path === "/login") return null;
-  if (!user)
+  if (path === "/login") return null;
+  if (!user) {
+    // Before the session check answers, show the buttons only to browsers that weren't signed in (if-guest).
     return (
-      <Link href={`/login?next=${encodeURIComponent(path)}`} className={pill}>
-        <LogIn size={14} aria-hidden /> Log in
-      </Link>
+      <div className={`flex items-center gap-2 ${ready ? "" : "if-guest"}`}>
+        <Link href={`/login?next=${encodeURIComponent(path)}`} className={pill}>
+          <LogIn size={14} aria-hidden /> Log in
+        </Link>
+        <Link href="/login?mode=signup" className="hidden rounded-full bg-accent px-3 py-1 text-xs font-medium text-white hover:opacity-90 sm:block">
+          Sign up free
+        </Link>
+      </div>
     );
+  }
   return (
     <details className="relative">
       <summary className={`${pill} cursor-pointer list-none`} aria-label={`Account: ${user.email}`}>

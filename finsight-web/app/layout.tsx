@@ -15,10 +15,11 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        {/* Apply the saved theme before first paint so there's no flash. */}
+        {/* Before first paint: the saved theme, and whether this browser was signed in (lib/auth.ts HINT), so a
+            returning user doesn't see the landing page flash while the session is checked. */}
         <script
           dangerouslySetInnerHTML={{
-            __html: `try{var t=localStorage.getItem("finsight:theme");if(t)document.documentElement.dataset.theme=t}catch(e){}`,
+            __html: `try{var d=document.documentElement,t=localStorage.getItem("finsight:theme");if(t)d.dataset.theme=t;if(localStorage.getItem("finsight:signed-in"))d.dataset.auth="1"}catch(e){}`,
           }}
         />
       </head>
