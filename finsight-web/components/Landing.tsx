@@ -616,7 +616,7 @@ export default function Landing() {
 
       <footer id="site-footer" className="border-t border-line">
         <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 py-8 text-xs text-muted sm:flex-row sm:justify-between">
-          <p>© {new Date().getFullYear()} FinSight. Research drafts for professionals, not investment advice.</p>
+          <p>© {new Date().getFullYear()} FinSight. Research drafts for professionals, not investment advice. <Link href="/privacy" className="underline-offset-2 hover:text-ink hover:underline">Privacy</Link></p>
           <p>Data: SEC EDGAR and XBRL, Yahoo Finance (market cap), public news.</p>
         </div>
       </footer>
