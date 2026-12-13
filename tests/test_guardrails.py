@@ -8,8 +8,11 @@ from fastapi.testclient import TestClient
 import api
 from config import telemetry
 from config.cache import RateLimiter, TTLCache
+from src.auth.routes import current_user
 
 client = TestClient(api.app)
+_user = {"id": 1, "sid": "test"}
+api.app.dependency_overrides[current_user] = lambda: _user  # signed in; test_routes_need_login checks the real one
 OK = {"ticker": "MSFT", "tenant_id": "MSFT__0000950170-24-087843", "user_query": "What was revenue?",
       "chat_history": [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}],
       "memo_text": "memo", "financial_metrics": {"Revenue": {"value": "$1"}}}
@@ -49,10 +52,24 @@ def test_chat_caches_first_turn_and_rate_limits():
         assert r.status_code == 200 and len(calls) == 1  # normalised repeat is served from the cache
         assert client.post("/api/v1/chat", json=OK).status_code == 200 and len(calls) == 2  # has history: no cache
         assert client.post("/api/v1/chat", json=OK).status_code == 429
-        other_ip = client.post("/api/v1/chat", json=OK, headers={"X-Forwarded-For": "9.9.9.9"})
-        assert other_ip.status_code == 200
+        _user["id"] = 2
+        assert client.post("/api/v1/chat", json=OK).status_code == 200  # the limit is per user
     finally:
+        _user["id"] = 1
         api.answer_question, api._chat_limit = real, RateLimiter(limit=10, window=60)
+
+
+def test_routes_need_login():
+    api.app.dependency_overrides.clear()
+    try:
+        for path, body in (("/api/v1/analyze", {"ticker": "MSFT"}), ("/api/v1/analyze/stream", {"ticker": "MSFT"}),
+                           ("/api/v1/chat", OK)):
+            assert client.post(path, json=body).status_code == 401, path
+            r = client.post(path, json=body, headers={"Authorization": "Bearer not-a-jwt"})
+            assert r.status_code == 401 and r.headers["www-authenticate"] == "Bearer", path
+        assert client.get("/health").status_code == 200
+    finally:
+        api.app.dependency_overrides[current_user] = lambda: _user
 
 
 def test_chat_errors_are_generic():

@@ -18,7 +18,18 @@ class Settings:
     # Primary Groq model; on 429 config/llm.py falls back to FALLBACK_MODELS
     default_model: str = os.getenv("DEFAULT_MODEL", "openai/gpt-oss-120b")
     
-    redis_url: str = os.getenv("REDIS_URL", "redis://localhost:6379")
+    # Upstash in production (rediss://...). Empty = in-process rate limits and caches (dev, tests).
+    redis_url: str = os.getenv("REDIS_URL", "")
+
+    # --- Accounts (src/auth) ---
+    database_url: str = os.getenv("DATABASE_URL", "")  # Neon pooled connection string
+    # Comma-separated signing secrets: the first signs, all verify, so a secret can be rotated without logging anyone out.
+    jwt_secrets: list[str] = [s.strip() for s in os.getenv("JWT_SECRETS", os.getenv("JWT_SECRET", "")).split(",") if s.strip()]
+    google_client_id: str = os.getenv("GOOGLE_CLIENT_ID", "")
+    brevo_api_key: str = os.getenv("BREVO_API_KEY", "")
+    mail_from: str = os.getenv("MAIL_FROM", "")
+    app_url: str = os.getenv("APP_URL", "http://localhost:3000").rstrip("/")  # where reset links point
+    production: bool = bool(os.getenv("RENDER"))  # Secure cookies, no dev fallbacks
 
 # Export a single instance to be used across the app
 settings = Settings()

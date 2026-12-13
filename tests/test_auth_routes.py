@@ -1,0 +1,260 @@
+# tests/test_auth_routes.py: the account and session flows against a real Postgres.
+# Needs TEST_DATABASE_URL (a throwaway DB: tables are truncated), e.g. a Neon branch or
+#   docker run -d -p 5433:5432 -e POSTGRES_PASSWORD=dev -e POSTGRES_DB=finsight postgres:17-alpine
+#   TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5433/finsight python -m tests.test_auth_routes
+# Mounts only the auth router, so it doesn't import the pipeline (Pinecone etc.).
+import os
+import re
+
+import psycopg
+from fastapi import Depends, FastAPI
+from fastapi.testclient import TestClient
+
+import time
+
+from config import cache, db
+from config.cache import RateLimiter, RedisRateLimiter, SharedCache
+from config.settings import settings
+from src.auth import routes, security as sec
+
+URL = os.environ.get("TEST_DATABASE_URL", "")
+REDIS = os.environ.get("TEST_REDIS_URL", "")  # optional, e.g. docker run -d -p 6380:6379 redis:7-alpine
+H = {"X-Requested-With": "fetch"}
+PW = "a long password 1"
+
+
+def _app():
+    settings.database_url, settings.jwt_secrets, settings.redis_url = URL, ["test-" + "x" * 40], ""
+    db._pool = None
+    app = FastAPI()
+    app.include_router(routes.router)
+
+    @app.get("/protected")
+    def protected(user: dict = Depends(routes.current_user)):
+        return user
+    return app
+
+
+def _reset_state():
+    cache._redis, cache._down_until = None, 0.0
+    with psycopg.connect(URL, autocommit=True) as c:
+        c.execute(open("db/schema.sql", encoding="utf-8").read())
+        c.execute("truncate users, refresh_tokens, password_resets restart identity cascade")
+    for name in ("login_ip", "login_fail", "signup_ip", "forgot_ip", "forgot_email", "reset_ip", "refresh_ip"):
+        old = getattr(routes, name)
+        setattr(routes, name, RateLimiter(old.limit, old.window))
+    routes._versions = SharedCache("tv", 3600)
+
+
+def _sql(q, *a):
+    with psycopg.connect(URL, autocommit=True) as c:
+        cur = c.execute(q, a)
+        return cur.fetchall() if cur.description else None
+
+
+def _client():
+    return TestClient(_app())
+
+
+def _bearer(r):
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+def test_signup_login_me_and_validation():
+    _reset_state()
+    c = _client()
+    assert c.post("/api/v1/auth/signup", json={"email": "a@b.co", "password": PW}).status_code == 403  # no CSRF header
+    for bad in ({"email": "nope", "password": PW}, {"email": "a@b.co", "password": "short"},
+                {"email": "a@b.co", "password": "x" * 129}):
+        assert c.post("/api/v1/auth/signup", json=bad, headers=H).status_code == 422, bad
+    r = c.post("/api/v1/auth/signup", json={"email": "  Ann@Example.COM ", "password": PW}, headers=H)
+    assert r.status_code == 200 and r.json()["user"]["email"] == "ann@example.com"
+    cookie = r.headers["set-cookie"]
+    assert "HttpOnly" in cookie and "SameSite=strict" in cookie and "Path=/api/v1/auth" in cookie and "Max-Age" in cookie
+    assert r.headers["cache-control"] == "no-store"
+    assert c.post("/api/v1/auth/signup", json={"email": "ann@example.com", "password": PW}, headers=H).status_code == 409
+
+    stored = _sql("select password_hash from users")[0][0]
+    assert stored.startswith("$argon2id$") and PW not in stored
+    assert _sql("select count(*) from refresh_tokens")[0][0] == 1 and _sql("select token_hash from refresh_tokens")[0][0] \
+        == sec.token_hash(c.cookies.get("rt"))  # only the hash is stored
+
+    assert c.get("/api/v1/auth/me", headers={**H, **_bearer(r)}).json()["email"] == "ann@example.com"
+    assert c.get("/protected").status_code == 401
+    assert c.get("/protected", headers={"Authorization": "Bearer junk"}).status_code == 401
+
+    r = c.post("/api/v1/auth/login", json={"email": "ANN@example.com", "password": PW, "remember": False}, headers=H)
+    assert r.status_code == 200 and "Max-Age" not in r.headers["set-cookie"]  # session cookie
+    cap = _sql("select family_expires_at - created_at from refresh_tokens order by id desc limit 1")[0][0]
+    assert cap.total_seconds() <= 24 * 3600 + 5
+
+
+def test_login_errors_dont_leak_and_lock_out():
+    _reset_state()
+    c = _client()
+    c.post("/api/v1/auth/signup", json={"email": "b@b.co", "password": PW}, headers=H)
+    wrong = c.post("/api/v1/auth/login", json={"email": "b@b.co", "password": "nope"}, headers=H)
+    unknown = c.post("/api/v1/auth/login", json={"email": "who@b.co", "password": "nope"}, headers=H)
+    assert wrong.status_code == unknown.status_code == 401 and wrong.json() == unknown.json()
+    for _ in range(4):
+        c.post("/api/v1/auth/login", json={"email": "b@b.co", "password": "nope"}, headers=H)
+    locked = c.post("/api/v1/auth/login", json={"email": "b@b.co", "password": PW}, headers=H)
+    assert locked.status_code == 429  # even the right password, until the window passes
+
+
+def test_refresh_rotation_grace_and_reuse_detection():
+    _reset_state()
+    c = _client()
+    first = c.post("/api/v1/auth/signup", json={"email": "c@b.co", "password": PW}, headers=H)
+    rt0 = c.cookies.get("rt")
+    assert c.post("/api/v1/auth/refresh").status_code == 403  # CSRF header required
+    r1 = c.post("/api/v1/auth/refresh", headers=H)
+    rt1 = c.cookies.get("rt")
+    assert r1.status_code == 200 and rt1 != rt0 and r1.json()["access_token"] != first.json()["access_token"]
+    old = _sql("select revoked_at, replaced_by from refresh_tokens where token_hash = %s", sec.token_hash(rt0))[0]
+    assert old[0] is not None and old[1] is not None
+
+    # Another tab still holding rt0 within 10 s: gets its own token in the same family, nothing is revoked.
+    c.cookies.set("rt", rt0, path="/api/v1/auth")
+    assert c.post("/api/v1/auth/refresh", headers=H).status_code == 200
+    assert _sql("select count(distinct family), count(*) filter (where revoked_at is null) from refresh_tokens")[0] == (1, 2)
+
+    # rt0 replayed after the grace window: theft. The whole family dies, including the live tokens.
+    _sql("update refresh_tokens set revoked_at = now() - interval '1 minute' where token_hash = %s", sec.token_hash(rt0))
+    c.cookies.set("rt", rt0, path="/api/v1/auth")
+    r = c.post("/api/v1/auth/refresh", headers=H)
+    assert r.status_code == 401 and 'rt=""' in r.headers["set-cookie"]
+    assert _sql("select count(*) from refresh_tokens where revoked_at is null")[0][0] == 0
+    c.cookies.set("rt", rt1, path="/api/v1/auth")
+    assert c.post("/api/v1/auth/refresh", headers=H).status_code == 401
+
+
+def test_absolute_cap_and_idle_expiry():
+    _reset_state()
+    c = _client()
+    c.post("/api/v1/auth/signup", json={"email": "d@b.co", "password": PW}, headers=H)
+    _sql("update refresh_tokens set family_expires_at = now() - interval '1 second'")
+    assert c.post("/api/v1/auth/refresh", headers=H).status_code == 401
+    c.post("/api/v1/auth/login", json={"email": "d@b.co", "password": PW}, headers=H)
+    _sql("update refresh_tokens set expires_at = now() - interval '1 second' where revoked_at is null")
+    assert c.post("/api/v1/auth/refresh", headers=H).status_code == 401
+    c.post("/api/v1/auth/login", json={"email": "d@b.co", "password": PW}, headers=H)
+    assert _sql("select count(*) from refresh_tokens where expires_at < now()")[0][0] == 0  # login cleans up expired rows
+
+
+def test_logout_and_logout_all():
+    _reset_state()
+    a, b = _client(), _client()
+    ra = a.post("/api/v1/auth/signup", json={"email": "e@b.co", "password": PW}, headers=H)
+    rb = b.post("/api/v1/auth/login", json={"email": "e@b.co", "password": PW}, headers=H)
+    assert a.post("/api/v1/auth/logout", headers=H).status_code == 200
+    assert a.post("/api/v1/auth/refresh", headers=H).status_code == 401
+    assert b.post("/api/v1/auth/refresh", headers=H).status_code == 200  # other device unaffected
+    rb = b.post("/api/v1/auth/refresh", headers=H)
+    assert b.get("/protected", headers=_bearer(ra)).status_code == 200  # access tokens live until exp...
+    assert b.post("/api/v1/auth/logout-all", headers={**H, **_bearer(rb)}).status_code == 200
+    assert b.get("/protected", headers=_bearer(ra)).status_code == 401  # ...unless token_version moved
+    assert b.get("/protected", headers=_bearer(rb)).status_code == 401
+    assert b.post("/api/v1/auth/refresh", headers=H).status_code == 401
+
+
+def test_forgot_and_reset():
+    _reset_state()
+    c = _client()
+    sent = []
+    real = routes.send_reset_link
+    routes.send_reset_link = lambda to, link: sent.append((to, link))
+    try:
+        r0 = c.post("/api/v1/auth/signup", json={"email": "f@b.co", "password": PW}, headers=H)
+        known = c.post("/api/v1/auth/forgot", json={"email": "f@b.co"}, headers=H)
+        unknown = c.post("/api/v1/auth/forgot", json={"email": "nobody@b.co"}, headers=H)
+        assert known.json() == unknown.json() and len(sent) == 1
+        token = re.search(r"token=([\w-]+)", sent[0][1]).group(1)
+        assert _sql("select count(*) from password_resets where token_hash = %s", sec.token_hash(token))[0][0] == 1
+
+        new = "a brand new password"
+        assert c.post("/api/v1/auth/reset", json={"token": token, "password": new}, headers=H).status_code == 200
+        assert c.post("/api/v1/auth/reset", json={"token": token, "password": new}, headers=H).status_code == 400  # single use
+        assert c.get("/protected", headers=_bearer(r0)).status_code == 401  # old sessions ended
+        assert c.post("/api/v1/auth/refresh", headers=H).status_code == 401
+        assert c.post("/api/v1/auth/login", json={"email": "f@b.co", "password": PW}, headers=H).status_code == 401
+        assert c.post("/api/v1/auth/login", json={"email": "f@b.co", "password": new}, headers=H).status_code == 200
+
+        c.post("/api/v1/auth/forgot", json={"email": "f@b.co"}, headers=H)
+        expired = re.search(r"token=([\w-]+)", sent[-1][1]).group(1)
+        _sql("update password_resets set expires_at = now() - interval '1 second'")
+        assert c.post("/api/v1/auth/reset", json={"token": expired, "password": new}, headers=H).status_code == 400
+    finally:
+        routes.send_reset_link = real
+
+
+def test_google_links_and_drops_unverified_password():
+    _reset_state()
+    c = _client()
+    real = sec.verify_google
+    routes.sec.verify_google = lambda cred: {"sub": "g-1", "email": "g@b.co"}
+    try:
+        squatter = c.post("/api/v1/auth/signup", json={"email": "g@b.co", "password": PW}, headers=H)  # someone else's email
+        r = c.post("/api/v1/auth/google", json={"credential": "x" * 20}, headers=H)
+        assert r.status_code == 200 and r.json()["user"]["email"] == "g@b.co"
+        assert _sql("select google_sub, password_hash from users")[0] == ("g-1", None)
+        assert c.get("/protected", headers=_bearer(squatter)).status_code == 401  # squatter's session is gone
+        assert c.post("/api/v1/auth/login", json={"email": "g@b.co", "password": PW}, headers=H).status_code == 401
+        assert c.post("/api/v1/auth/google", json={"credential": "x" * 20}, headers=H).status_code == 200  # by sub now
+        assert _sql("select count(*) from users")[0][0] == 1
+
+        routes.sec.verify_google = lambda cred: {"sub": "g-2", "email": "g@b.co"}
+        assert c.post("/api/v1/auth/google", json={"credential": "x" * 20}, headers=H).status_code == 409
+
+        def reject(cred):
+            raise sec.InvalidToken("bad")
+        routes.sec.verify_google = reject
+        assert c.post("/api/v1/auth/google", json={"credential": "x" * 20}, headers=H).status_code == 401
+    finally:
+        routes.sec.verify_google = real
+
+
+def test_database_down_is_a_503():
+    _reset_state()
+    settings.database_url = ""
+    db._pool = None
+    c = TestClient(FastAPI(routes=routes.router.routes))
+    try:
+        r = c.post("/api/v1/auth/login", json={"email": "h@b.co", "password": PW}, headers=H)
+        assert r.status_code == 503 and "DATABASE_URL" not in r.text
+    finally:
+        settings.database_url = URL
+
+
+def test_redis_limits_and_breaker():
+    if not REDIS:
+        return
+    settings.redis_url, cache._redis, cache._down_until = REDIS, None, 0.0
+    try:
+        lim = RedisRateLimiter("test", 2, 60)
+        lim.reset("k")
+        assert lim.allow("k") and lim.peek("k") and lim.allow("k") and not lim.peek("k") and not lim.allow("k")
+        assert cache.redis_client().ttl("rl:test:k") > 0  # the window expires on its own
+        lim.reset("k")
+        assert lim.peek("k")
+        tv = SharedCache("tvtest", 60)
+        tv.set(7, 3)
+        assert tv.get(7) == "3" and cache.redis_client().get("tvtest:7") == "3"
+
+        settings.redis_url, cache._redis = "redis://127.0.0.1:1/0", None  # nothing listens there
+        t = time.monotonic()
+        for _ in range(5):
+            lim.allow("x")
+        assert time.monotonic() - t < 3  # one timeout, then the breaker skips Redis
+        assert cache.redis_client() is None
+    finally:
+        settings.redis_url, cache._redis, cache._down_until = "", None, 0.0
+
+
+if __name__ == "__main__":
+    if not URL:
+        raise SystemExit("set TEST_DATABASE_URL to a throwaway Postgres")
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+    print("auth routes: all checks passed")

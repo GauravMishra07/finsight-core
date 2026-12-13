@@ -1,5 +1,5 @@
 # api.py
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
@@ -28,6 +28,7 @@ from config.settings import settings
 from config.logger import setup_logger
 from config import telemetry
 from config.cache import TTLCache, RateLimiter
+from src.auth.routes import router as auth_router, current_user
 
 logger = setup_logger(__name__)
 
@@ -36,8 +37,10 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[o.strip() for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000").split(",") if o.strip()],
     allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type"],
+    allow_headers=["Content-Type", "Authorization", "X-Requested-With"],
+    allow_credentials=True,  # the refresh cookie on local dev (prod auth calls are same-origin via the Vercel rewrite)
 )
+app.include_router(auth_router)
 
 # --- Pydantic Data Models ---
 # Ticker or company name ("MSFT", "BRK.B", "Procter & Gamble").
@@ -87,12 +90,7 @@ _analyze_slot = threading.Semaphore(1)
 _report_cache = TTLCache(maxsize=4, ttl=6 * 3600)  # each entry is a full report; 4 keeps RAM headroom on 512 MB
 # First-turn chat answers keyed (namespace, normalised question); follow-ups depend on history, so they skip it.
 _answer_cache = TTLCache(maxsize=128, ttl=6 * 3600)
-_chat_limit = RateLimiter(limit=10, window=60)
-
-def _client_ip(http: Request) -> str:
-    # Render's proxy puts the real client first in X-Forwarded-For. shortcut: spoofable, fine for a usage limit, not for auth.
-    fwd = http.headers.get("x-forwarded-for", "")
-    return fwd.split(",")[0].strip() or (http.client.host if http.client else "?")
+_chat_limit = RateLimiter(limit=10, window=60)  # per signed-in user
 
 # --- API Endpoints ---
 @app.api_route("/health", methods=["GET", "HEAD"])  # HEAD: UptimeRobot's free monitors ping with HEAD
@@ -136,7 +134,7 @@ def _take_slot():
 
 
 @app.post("/api/v1/analyze")
-def generate_memo(request: AnalyzeRequest):
+def generate_memo(request: AnalyzeRequest, user: dict = Depends(current_user)):
     """Triggers the LangGraph multi-agent pipeline."""
     _take_slot()
     try:
@@ -146,7 +144,7 @@ def generate_memo(request: AnalyzeRequest):
 
 
 @app.post("/api/v1/analyze/stream")
-def generate_memo_stream(request: AnalyzeRequest):
+def generate_memo_stream(request: AnalyzeRequest, user: dict = Depends(current_user)):
     """Same as /analyze, as server-sent events: `progress` while agents start and finish
     (telemetry.STREAM_STEPS for the ingest sub-steps), then one `result` or `error`."""
     _take_slot()
@@ -340,9 +338,9 @@ def _answer(request: ChatRequest) -> tuple[str, list[str]]:
 
 
 @app.post("/api/v1/chat")
-def chat_assistant(request: ChatRequest, http: Request):
+def chat_assistant(request: ChatRequest, user: dict = Depends(current_user)):
     """Handles RAG-based follow-up questions. Plain def: its blocking I/O runs in the thread pool, not the event loop."""
-    if not _chat_limit.allow(_client_ip(http)):
+    if not _chat_limit.allow(str(user["id"])):
         raise HTTPException(status_code=429, detail="Too many questions in a minute. Please wait a moment.")
     run = telemetry.start_run()
     key = None if request.chat_history else (request.tenant_id, " ".join(request.user_query.lower().split()))

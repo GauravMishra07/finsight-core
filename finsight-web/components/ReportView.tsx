@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { AlertTriangle, ArrowLeft, Check, Copy, Download, MessagesSquare, Printer, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, Copy, Download, LogIn, MessagesSquare, Printer, RefreshCw } from "lucide-react";
 import AnalysisProgress, { type ProgressEvent } from "./AnalysisProgress";
 import Competitors from "./Competitors";
 import Copilot, { CHAT_DEFAULT } from "./Copilot";
@@ -12,6 +12,7 @@ import RunDetails from "./RunDetails";
 import VerdictBadge from "./VerdictBadge";
 import VerificationLine from "./VerificationLine";
 import { analyze, getSample } from "@/lib/api";
+import { LOGIN_REQUIRED } from "@/lib/auth";
 import { getReport, saveReport } from "@/lib/store";
 import { verdictFromMemo, type Report } from "@/lib/finance";
 
@@ -220,9 +221,15 @@ function Empty({ msg, retry }: { msg: string; retry?: () => void }) {
   return (
     <div className="mx-auto max-w-lg px-4 py-20 text-center">
       <AlertTriangle className="mx-auto text-crit" aria-hidden />
-      <p role="alert" className="mt-3 text-ink-2">{msg}</p>
+      <p role="alert" className="mt-3 text-ink-2">{msg === LOGIN_REQUIRED ? "Log in to run a live analysis. Sample reports (MSFT, AAPL, NVDA) stay open to everyone." : msg}</p>
       <div className="mt-6 flex justify-center gap-2">
-        {retry && <button className={btn} onClick={retry}><RefreshCw size={14} aria-hidden /> Try again</button>}
+        {msg === LOGIN_REQUIRED ? (
+          <Link href={`/login?next=${encodeURIComponent(location.pathname + location.search)}`} className={`${btn} border-accent text-accent`}>
+            <LogIn size={14} aria-hidden /> Log in
+          </Link>
+        ) : (
+          retry && <button className={btn} onClick={retry}><RefreshCw size={14} aria-hidden /> Try again</button>
+        )}
         <Link href="/" className={btn}><ArrowLeft size={14} aria-hidden /> Back</Link>
       </div>
     </div>
