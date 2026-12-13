@@ -12,7 +12,7 @@ import RunDetails from "./RunDetails";
 import VerdictBadge from "./VerdictBadge";
 import VerificationLine from "./VerificationLine";
 import { analyze, getSample } from "@/lib/api";
-import { LOGIN_REQUIRED } from "@/lib/auth";
+import { LOGIN_REQUIRED, useUser } from "@/lib/auth";
 import { getReport, saveReport } from "@/lib/store";
 import { verdictFromMemo, type Report } from "@/lib/finance";
 
@@ -28,6 +28,8 @@ const btn = "flex items-center gap-1.5 rounded-md border border-line bg-surface 
 export default function ReportView() {
   const ticker = (useSearchParams().get("t") ?? "").trim().toUpperCase();
   const router = useRouter();
+  const { user, ready } = useUser();
+  const uid = user?.id;
   const [report, setReport] = useState<Report | null>(null);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<ProgressEvent[]>([]);
@@ -75,27 +77,31 @@ export default function ReportView() {
 
   useEffect(() => {
     if (!ticker) return;
-    const cached = getReport(ticker);
-    setReport(cached ?? null);
-    // A shipped sample opens instantly, and replaces a saved copy older than it (each backend deploy rebuilds
-    // the samples); a ticker with neither runs the pipeline.
+    const cached = getReport(ticker); // this account's copy; none until the session is known
+    // keep a sample already on screen while the session resolves, so it doesn't blink
+    setReport((cur) => cached ?? (cur?.sample && cur.ticker === ticker ? cur : null));
+    // A shipped sample opens instantly for anyone, and replaces a saved copy older than it (each backend deploy
+    // rebuilds the samples); a ticker with neither runs the pipeline once we know who is asking.
     let live = true;
     let stop: (() => void) | undefined;
     getSample(ticker).then((s) => {
       if (!live) return;
       if (s && (s.savedAt ?? 0) > (cached?.savedAt ?? 0)) setReport(s);
-      else if (!s && !cached) stop = run();
+      else if (!s && !cached && ready) {
+        if (uid) stop = run();
+        else router.replace(`/login?next=${encodeURIComponent(`/report?t=${ticker}`)}`);
+      }
     });
     return () => {
       live = false;
       stop?.();
     };
-  }, [ticker, run]);
+  }, [ticker, run, ready, uid, router]);
 
   if (!ticker) return <Empty msg="No ticker given." />;
   if (running) return <AnalysisProgress ticker={ticker} events={progress} />;
   if (error && !report) return <Empty msg={error} retry={run} />;
-  if (!report) return null;
+  if (!report) return ready ? null : <p className="px-4 py-20 text-center text-sm text-muted">Checking your session…</p>;
 
   const memo = report.final_memo;
   const accession = report.tenant_id?.split("__")[1];

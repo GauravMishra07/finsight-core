@@ -4,7 +4,7 @@ import { Bot, Copy, Loader2, Maximize2, Minimize2, SendHorizontal, Trash2, X } f
 import Markdown from "./Markdown";
 import Link from "next/link";
 import { chat, type ChatMsg } from "@/lib/api";
-import { LOGIN_REQUIRED } from "@/lib/auth";
+import { LOGIN_REQUIRED, useUser } from "@/lib/auth";
 import { getChat, saveChat } from "@/lib/store";
 import type { Report } from "@/lib/finance";
 
@@ -28,9 +28,10 @@ export default function Copilot({ report, open, onClose, width, onResize }: {
   const [err, setErr] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
 
+  const uid = useUser().user?.id; // chats are per account; reload once the session is known
   useEffect(() => {
     setMsgs(getChat(report.ticker));
-  }, [report.ticker]);
+  }, [report.ticker, uid]);
   // Braces matter: newer browsers return a Promise from scrollIntoView, which React rejects as a cleanup.
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });

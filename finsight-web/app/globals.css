@@ -75,6 +75,10 @@ body {
 
 .num { font-variant-numeric: tabular-nums; }
 
+/* Signed-out vs "signing you in" before the session check answers (data-auth: app/layout.tsx, lib/auth.ts). */
+:root[data-auth] .if-guest { display: none; }
+:root:not([data-auth]) .if-member { display: none; }
+
 /* Markdown (memo, copilot answers) */
 .md { line-height: 1.65; color: var(--ink); overflow-wrap: anywhere; }
 .md h1 { font-size: 1.5rem; font-weight: 650; margin: 0 0 1rem; letter-spacing: -0.01em; }
