@@ -44,7 +44,7 @@ export default function PrivacyPage() {
       <ul>
         <li><strong>Neon</strong> (database, Singapore) stores the account data above.</li>
         <li><strong>Upstash</strong> (Redis) holds short-lived counters for rate limits and login lockouts.</li>
-        <li><strong>Brevo</strong> sends password-reset emails, so it receives your email address.</li>
+        <li><strong>Brevo</strong> sends sign-up confirmation and password-reset emails, so it receives your email address.</li>
         <li><strong>Google</strong> handles Google sign-in.</li>
         <li><strong>Render</strong> and <strong>Vercel</strong> host the app and keep standard request logs (IP address, time, page).</li>
         <li><strong>Groq</strong> runs the AI models. The company tickers you analyse and the questions you ask the copilot are sent to it, without your email or account details.</li>

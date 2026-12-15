@@ -20,7 +20,8 @@ from src.auth import routes, security as sec
 URL = os.environ.get("TEST_DATABASE_URL", "")
 REDIS = os.environ.get("TEST_REDIS_URL", "")  # optional, e.g. docker run -d -p 6380:6379 redis:7-alpine
 H = {"X-Requested-With": "fetch"}
-PW = "a long password 1"
+PW = "A long password 1!"
+SENT = []  # (to, link, new) of every captured email
 
 
 def _app():
@@ -44,6 +45,8 @@ def _reset_state():
         old = getattr(routes, name)
         setattr(routes, name, RateLimiter(old.limit, old.window))
     routes._versions = SharedCache("tv", 3600)
+    SENT.clear()
+    routes.send_reset_link = lambda to, link, new=False: SENT.append((to, link, new))
 
 
 def _sql(q, *a):
@@ -56,6 +59,17 @@ def _client():
     return TestClient(_app())
 
 
+def _token():
+    return re.search(r"token=([\w-]+)", SENT[-1][1]).group(1)
+
+
+def _signup(c, email):
+    """Sign up, set the password through the emailed link, log in."""
+    assert c.post("/api/v1/auth/signup", json={"email": email}, headers=H).status_code == 200
+    assert c.post("/api/v1/auth/reset", json={"token": _token(), "password": PW}, headers=H).status_code == 200
+    return c.post("/api/v1/auth/login", json={"email": email, "password": PW}, headers=H)
+
+
 def _bearer(r):
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
@@ -63,16 +77,27 @@ def _bearer(r):
 def test_signup_login_me_and_validation():
     _reset_state()
     c = _client()
-    assert c.post("/api/v1/auth/signup", json={"email": "a@b.co", "password": PW}).status_code == 403  # no CSRF header
-    for bad in ({"email": "nope", "password": PW}, {"email": "a@b.co", "password": "short"},
-                {"email": "a@b.co", "password": "x" * 129}):
-        assert c.post("/api/v1/auth/signup", json=bad, headers=H).status_code == 422, bad
-    r = c.post("/api/v1/auth/signup", json={"email": "  Ann@Example.COM ", "password": PW}, headers=H)
+    assert c.post("/api/v1/auth/signup", json={"email": "a@b.co"}).status_code == 403  # no CSRF header
+    for bad in ("nope", "a@b", "a@b..co", ".a@b.co", "a..b@b.co", "a@-b.co", "a@b.c", "a@b.123", "a,b@b.co", "a b@b.co", "a@b@c.co"):
+        assert c.post("/api/v1/auth/signup", json={"email": bad}, headers=H).status_code == 422, bad
+    for good in ("first.last+tag@mail.example.co.in", "o'neil_1@ex-ample.com"):
+        assert re.match(routes.EMAIL, good), good
+
+    # No password works until the emailed link has been used.
+    r = c.post("/api/v1/auth/signup", json={"email": "  Ann@Example.COM "}, headers=H)
+    assert r.status_code == 200 and "set-cookie" not in r.headers and "access_token" not in r.json()
+    assert SENT[-1][0] == "ann@example.com" and SENT[-1][2] is True
+    assert c.post("/api/v1/auth/login", json={"email": "ann@example.com", "password": PW}, headers=H).status_code == 401
+    for weak in ("Short 1!", "no uppercase 1!", "No special char 1", "X!" * 65):
+        assert c.post("/api/v1/auth/reset", json={"token": _token(), "password": weak}, headers=H).status_code == 422, weak
+    assert c.post("/api/v1/auth/reset", json={"token": _token(), "password": PW}, headers=H).status_code == 200
+    first, r = r, c.post("/api/v1/auth/login", json={"email": "ann@example.com", "password": PW}, headers=H)
     assert r.status_code == 200 and r.json()["user"]["email"] == "ann@example.com"
     cookie = r.headers["set-cookie"]
     assert "HttpOnly" in cookie and "SameSite=strict" in cookie and "Path=/api/v1/auth" in cookie and "Max-Age" in cookie
     assert r.headers["cache-control"] == "no-store"
-    assert c.post("/api/v1/auth/signup", json={"email": "ann@example.com", "password": PW}, headers=H).status_code == 409
+    again = c.post("/api/v1/auth/signup", json={"email": "ann@example.com"}, headers=H)
+    assert again.json() == first.json() and SENT[-1][2] is False  # existing account: same answer, a reset email instead
 
     stored = _sql("select password_hash from users")[0][0]
     assert stored.startswith("$argon2id$") and PW not in stored
@@ -92,7 +117,7 @@ def test_signup_login_me_and_validation():
 def test_login_errors_dont_leak_and_lock_out():
     _reset_state()
     c = _client()
-    c.post("/api/v1/auth/signup", json={"email": "b@b.co", "password": PW}, headers=H)
+    _signup(c, "b@b.co")
     wrong = c.post("/api/v1/auth/login", json={"email": "b@b.co", "password": "nope"}, headers=H)
     unknown = c.post("/api/v1/auth/login", json={"email": "who@b.co", "password": "nope"}, headers=H)
     assert wrong.status_code == unknown.status_code == 401 and wrong.json() == unknown.json()
@@ -105,7 +130,7 @@ def test_login_errors_dont_leak_and_lock_out():
 def test_refresh_rotation_grace_and_reuse_detection():
     _reset_state()
     c = _client()
-    first = c.post("/api/v1/auth/signup", json={"email": "c@b.co", "password": PW}, headers=H)
+    first = _signup(c, "c@b.co")
     rt0 = c.cookies.get("rt")
     assert c.post("/api/v1/auth/refresh").status_code == 403  # CSRF header required
     r1 = c.post("/api/v1/auth/refresh", headers=H)
@@ -132,7 +157,7 @@ def test_refresh_rotation_grace_and_reuse_detection():
 def test_absolute_cap_and_idle_expiry():
     _reset_state()
     c = _client()
-    c.post("/api/v1/auth/signup", json={"email": "d@b.co", "password": PW}, headers=H)
+    _signup(c, "d@b.co")
     _sql("update refresh_tokens set family_expires_at = now() - interval '1 second'")
     assert c.post("/api/v1/auth/refresh", headers=H).status_code == 401
     c.post("/api/v1/auth/login", json={"email": "d@b.co", "password": PW}, headers=H)
@@ -145,7 +170,7 @@ def test_absolute_cap_and_idle_expiry():
 def test_logout_and_logout_all():
     _reset_state()
     a, b = _client(), _client()
-    ra = a.post("/api/v1/auth/signup", json={"email": "e@b.co", "password": PW}, headers=H)
+    ra = _signup(a, "e@b.co")
     rb = b.post("/api/v1/auth/login", json={"email": "e@b.co", "password": PW}, headers=H)
     assert a.post("/api/v1/auth/logout", headers=H).status_code == 200
     assert a.post("/api/v1/auth/refresh", headers=H).status_code == 401
@@ -161,31 +186,25 @@ def test_logout_and_logout_all():
 def test_forgot_and_reset():
     _reset_state()
     c = _client()
-    sent = []
-    real = routes.send_reset_link
-    routes.send_reset_link = lambda to, link: sent.append((to, link))
-    try:
-        r0 = c.post("/api/v1/auth/signup", json={"email": "f@b.co", "password": PW}, headers=H)
-        known = c.post("/api/v1/auth/forgot", json={"email": "f@b.co"}, headers=H)
-        unknown = c.post("/api/v1/auth/forgot", json={"email": "nobody@b.co"}, headers=H)
-        assert known.json() == unknown.json() and len(sent) == 1
-        token = re.search(r"token=([\w-]+)", sent[0][1]).group(1)
-        assert _sql("select count(*) from password_resets where token_hash = %s", sec.token_hash(token))[0][0] == 1
+    r0 = _signup(c, "f@b.co")
+    known = c.post("/api/v1/auth/forgot", json={"email": "f@b.co"}, headers=H)
+    unknown = c.post("/api/v1/auth/forgot", json={"email": "nobody@b.co"}, headers=H)
+    assert known.json() == unknown.json() and len(SENT) == 2  # sign-up + forgot
+    token = _token()
+    assert _sql("select count(*) from password_resets where token_hash = %s", sec.token_hash(token))[0][0] == 1
 
-        new = "a brand new password"
-        assert c.post("/api/v1/auth/reset", json={"token": token, "password": new}, headers=H).status_code == 200
-        assert c.post("/api/v1/auth/reset", json={"token": token, "password": new}, headers=H).status_code == 400  # single use
-        assert c.get("/protected", headers=_bearer(r0)).status_code == 401  # old sessions ended
-        assert c.post("/api/v1/auth/refresh", headers=H).status_code == 401
-        assert c.post("/api/v1/auth/login", json={"email": "f@b.co", "password": PW}, headers=H).status_code == 401
-        assert c.post("/api/v1/auth/login", json={"email": "f@b.co", "password": new}, headers=H).status_code == 200
+    new = "A brand new password!"
+    assert c.post("/api/v1/auth/reset", json={"token": token, "password": new}, headers=H).status_code == 200
+    assert c.post("/api/v1/auth/reset", json={"token": token, "password": new}, headers=H).status_code == 400  # single use
+    assert c.get("/protected", headers=_bearer(r0)).status_code == 401  # old sessions ended
+    assert c.post("/api/v1/auth/refresh", headers=H).status_code == 401
+    assert c.post("/api/v1/auth/login", json={"email": "f@b.co", "password": PW}, headers=H).status_code == 401
+    assert c.post("/api/v1/auth/login", json={"email": "f@b.co", "password": new}, headers=H).status_code == 200
 
-        c.post("/api/v1/auth/forgot", json={"email": "f@b.co"}, headers=H)
-        expired = re.search(r"token=([\w-]+)", sent[-1][1]).group(1)
-        _sql("update password_resets set expires_at = now() - interval '1 second'")
-        assert c.post("/api/v1/auth/reset", json={"token": expired, "password": new}, headers=H).status_code == 400
-    finally:
-        routes.send_reset_link = real
+    c.post("/api/v1/auth/forgot", json={"email": "f@b.co"}, headers=H)
+    expired = _token()
+    _sql("update password_resets set expires_at = now() - interval '1 second'")
+    assert c.post("/api/v1/auth/reset", json={"token": expired, "password": new}, headers=H).status_code == 400
 
 
 def test_google_links_and_drops_unverified_password():
@@ -194,7 +213,7 @@ def test_google_links_and_drops_unverified_password():
     real = sec.verify_google
     routes.sec.verify_google = lambda cred: {"sub": "g-1", "email": "g@b.co"}
     try:
-        squatter = c.post("/api/v1/auth/signup", json={"email": "g@b.co", "password": PW}, headers=H)  # someone else's email
+        squatter = _signup(c, "g@b.co")  # someone else's email
         r = c.post("/api/v1/auth/google", json={"credential": "x" * 20}, headers=H)
         assert r.status_code == 200 and r.json()["user"]["email"] == "g@b.co"
         assert _sql("select google_sub, password_hash from users")[0] == ("g-1", None)
@@ -257,7 +276,7 @@ def test_missing_jwt_secret_in_production_is_a_503_before_any_write():
     c = _client()
     settings.production, settings.jwt_secrets = True, []
     try:
-        r = c.post("/api/v1/auth/signup", json={"email": "nokey@b.co", "password": PW}, headers=H)
+        r = c.post("/api/v1/auth/signup", json={"email": "nokey@b.co"}, headers=H)
         assert r.status_code == 503, r.text
         assert _sql("select count(*) from users where email = 'nokey@b.co'")[0][0] == 0
     finally:
