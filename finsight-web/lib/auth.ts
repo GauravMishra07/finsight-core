@@ -9,6 +9,9 @@ const API = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000/api/
 // Chrome drop third-party cookies. Local dev (localhost:3000 -> :8000) is same-site already.
 const AUTH = (process.env.NEXT_PUBLIC_AUTH_BASE_URL ?? (/localhost|127\.0\.0\.1/.test(API) ? `${API}/auth` : "/api/v1/auth")).replace(/\/$/, "");
 
+// Same rule as NewPassword in src/auth/routes.py, so the browser explains it before submitting.
+export const PASSWORD_RULE = "10 to 128 characters, an uppercase letter and a special character";
+export const PASSWORD_PATTERN = "(?=.*\\p{Lu})(?=.*[^\\p{L}\\p{N}\\s]).*";
 export const LOGIN_REQUIRED = "Please log in to continue.";
 
 export type User = { id: number; email: string };
@@ -60,7 +63,7 @@ async function detail(res: Response): Promise<Error> {
   if (Array.isArray(d) && d[0]?.loc) {
     const field = d[0].loc[d[0].loc.length - 1];
     if (field === "email") return new Error("Enter a valid email address.");
-    if (field === "password") return new Error("Password must be 10 to 128 characters.");
+    if (field === "password") return new Error(`Password needs: ${PASSWORD_RULE}.`);
   }
   return new Error(`Server returned ${res.status}`);
 }
@@ -98,7 +101,6 @@ export function refresh(): Promise<boolean | null> {
 }
 
 export const login = (email: string, password: string, remember: boolean) => signIn("/login", { email, password, remember });
-export const signup = (email: string, password: string, remember: boolean) => signIn("/signup", { email, password, remember });
 export const googleLogin = (credential: string) => signIn("/google", { credential, remember: true });
 
 export async function logout(everywhere = false) {
@@ -116,8 +118,12 @@ export async function logout(everywhere = false) {
   }
 }
 
-export async function forgotPassword(email: string): Promise<string> {
-  const res = await post("/forgot", { email });
+/** Both email a link to /reset, where the password is set; resolves to the message to show. */
+export const signup = (email: string) => emailLink("/signup", email);
+export const forgotPassword = (email: string) => emailLink("/forgot", email);
+
+async function emailLink(path: string, email: string): Promise<string> {
+  const res = await post(path, { email });
   if (!res.ok) throw await detail(res);
   return (await res.json()).detail;
 }

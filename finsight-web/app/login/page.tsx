@@ -71,11 +71,8 @@ function LoginForm() {
     setBusy(true);
     try {
       if (mode === "forgot") setNote(await forgotPassword(email));
-      else if (mode === "signup") {
-        if (password !== f.get("confirm")) throw new Error("The passwords don't match.");
-        await signup(email, password, remember);
-        done();
-      } else {
+      else if (mode === "signup") setNote(await signup(email));
+      else {
         await login(email, password, remember);
         done();
       }
@@ -96,7 +93,7 @@ function LoginForm() {
     <main className="mx-auto max-w-sm px-4 py-12 sm:py-20">
       <h1 className="text-2xl font-semibold tracking-tight">{TITLE[mode]}</h1>
       <p className="mt-1 text-sm text-ink-2">
-        {mode === "forgot" ? "We'll email you a link to set a new password." : "Live analysis and the research copilot need an account. Sample reports stay open to everyone."}
+        {mode === "forgot" ? "We'll email you a link to set a new password." : mode === "signup" ? "We'll email you a link to confirm your address and set a password." : "Live analysis and the research copilot need an account. Sample reports stay open to everyone."}
       </p>
 
       {/* method=post: if this is submitted before the page hydrates, the password goes in a body, never in the URL */}
@@ -105,35 +102,18 @@ function LoginForm() {
           Email
           <input name="email" type="email" required maxLength={254} autoComplete="email" className={input} autoFocus />
         </label>
-        {mode !== "forgot" && (
+        {mode === "login" && (
           <label className="flex flex-col gap-1 text-sm">
             <span className="flex justify-between">
               Password
-              {mode === "login" && (
-                <button type="button" onClick={() => switchTo("forgot")} className="text-accent hover:underline">
-                  Forgot password?
-                </button>
-              )}
+              <button type="button" onClick={() => switchTo("forgot")} className="text-accent hover:underline">
+                Forgot password?
+              </button>
             </span>
-            <input
-              name="password"
-              type="password"
-              required
-              minLength={mode === "signup" ? 10 : 1}
-              maxLength={128}
-              autoComplete={mode === "signup" ? "new-password" : "current-password"}
-              className={input}
-            />
-            {mode === "signup" && <span className="text-xs text-muted">At least 10 characters. A short phrase works well.</span>}
+            <input name="password" type="password" required maxLength={128} autoComplete="current-password" className={input} />
           </label>
         )}
-        {mode === "signup" && (
-          <label className="flex flex-col gap-1 text-sm">
-            Confirm password
-            <input name="confirm" type="password" required minLength={10} maxLength={128} autoComplete="new-password" className={input} />
-          </label>
-        )}
-        {mode !== "forgot" && (
+        {mode === "login" && (
           <label className="flex items-center gap-2 text-sm text-ink-2">
             <input name="remember" type="checkbox" defaultChecked className="size-4 accent-[var(--accent)]" />
             Keep me signed in for 30 days
@@ -148,7 +128,7 @@ function LoginForm() {
           onClick={(e) => busy && e.preventDefault()}
           className="h-11 rounded-lg bg-accent font-medium text-white aria-disabled:opacity-60"
         >
-          {busy ? "Please wait…" : mode === "forgot" ? "Send reset link" : mode === "signup" ? "Create account" : "Log in"}
+          {busy ? "Please wait…" : mode === "forgot" ? "Send reset link" : mode === "signup" ? "Email me a link" : "Log in"}
         </button>
       </form>
 

@@ -11,13 +11,14 @@ import ipaddress
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from typing import Annotated
 
 import psycopg
 from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg_pool import PoolTimeout
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AfterValidator, BaseModel, Field, field_validator
 
 from config.cache import SharedCache, make_limiter
 from config.db import DatabaseUnavailable, connection
@@ -36,7 +37,9 @@ SESSION_CAP = timedelta(hours=24)  # "remember me" off: session cookie, one day 
 GRACE = timedelta(seconds=10)      # a just-rotated token is still accepted once per tab, not treated as theft
 RESET_TTL = timedelta(minutes=30)
 
-EMAIL = r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$"
+# name@domain.tld with no stray dots or symbols. Whether the inbox exists is proved by the emailed link, not by this.
+EMAIL = (r"^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*"
+         r"@([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$")
 UNAUTHORIZED = {"WWW-Authenticate": "Bearer"}
 
 
@@ -74,6 +77,15 @@ _versions = SharedCache("tv", ttl=3600)  # user id -> token_version
 
 # --- request bodies ---------------------------------------------------------------------------------------------
 
+def _strong(v: str) -> str:
+    if not any(c.isupper() for c in v) or all(c.isalnum() or c.isspace() for c in v):
+        raise ValueError("needs an uppercase letter and a special character")
+    return v
+
+
+NewPassword = Annotated[str, Field(min_length=10, max_length=128), AfterValidator(_strong)]
+
+
 class EmailBody(BaseModel):
     email: str = Field(max_length=254, pattern=EMAIL)
 
@@ -88,10 +100,6 @@ class Login(EmailBody):
     remember: bool = True
 
 
-class Signup(Login):
-    password: str = Field(min_length=10, max_length=128)
-
-
 class GoogleLogin(BaseModel):
     credential: str = Field(min_length=10, max_length=4096)
     remember: bool = True
@@ -99,7 +107,7 @@ class GoogleLogin(BaseModel):
 
 class Reset(BaseModel):
     token: str = Field(min_length=20, max_length=100)
-    password: str = Field(min_length=10, max_length=128)
+    password: NewPassword
 
 
 # --- helpers ----------------------------------------------------------------------------------------------------
@@ -201,20 +209,16 @@ def current_user(cred: HTTPAuthorizationCredentials | None = Depends(_bearer)) -
 # --- routes -----------------------------------------------------------------------------------------------------
 
 @router.post("/signup")
-def signup(body: Signup, http: Request):
+def signup(body: EmailBody, http: Request, tasks: BackgroundTasks):
+    """Creates the account without a password; the emailed link sets one (/reset), so only the inbox's owner can log in."""
     if not signup_ip.allow(_client_ip(http)):
         raise HTTPException(status_code=429, detail="Too many sign-ups from this network. Try again later.")
-    password_hash = sec.hash_password(body.password)  # before the transaction: hashing holds no connection
     with _tx() as conn:
-        row = conn.execute(
-            "insert into users (email, password_hash) values (%s, %s) on conflict (email) do nothing "
-            "returning id, email, token_version", (body.email, password_hash)).fetchone()
-        if row is None:
-            # shortcut: tells a visitor this email has an account; hiding it needs email verification first.
-            raise HTTPException(status_code=409, detail="An account with this email already exists. Log in instead.")
-        raw, family, expires, _ = _login_user(conn, row[0], body.remember, http)
-    logger.info(f"auth signup user={row[0]}")
-    return _signed_in(row[0], row[1], row[2], raw, family, expires, body.remember)
+        conn.execute("insert into users (email) values (%s) on conflict (email) do nothing", (body.email,))
+    if forgot_email.allow(body.email):
+        tasks.add_task(_send_reset, body.email)
+    # Same answer for a new and an existing email: don't reveal who has an account.
+    return {"detail": "Check your inbox: we sent a link to confirm your email and set your password. It works for 30 minutes."}
 
 
 @router.post("/login")
@@ -256,8 +260,8 @@ def google(body: GoogleLogin, http: Request):
             if found and found[3]:
                 raise HTTPException(status_code=409, detail="This email is linked to a different Google account.")
             if found:
-                # Linking Google to an existing email account. Sign-up has no email verification, so the password may
-                # have been set by someone else (pre-hijack): drop it and end its sessions. The owner can set one again
+                # Linking Google to an existing email account. Accounts made before sign-up confirmed emails may have a
+                # password set by someone else (pre-hijack): drop it and end its sessions. The owner can set one again
                 # with "Forgot password", which proves they read this inbox.
                 user = conn.execute(
                     "update users set google_sub = %s, password_hash = null, "
@@ -350,14 +354,15 @@ def _send_reset(email: str):
     """Runs after the response, so /forgot takes the same time whether or not the account exists."""
     try:
         with _tx() as conn:
-            user = conn.execute("select id from users where email = %s", (email,)).fetchone()
+            user = conn.execute("select id, password_hash is null and google_sub is null from users where email = %s",
+                                (email,)).fetchone()
             if user is None:
                 return
             raw, digest = sec.new_token()
             conn.execute("delete from password_resets where user_id = %s", (user[0],))  # only the newest link works
             conn.execute("insert into password_resets (token_hash, user_id, expires_at) values (%s, %s, %s)",
                          (digest, user[0], _now() + RESET_TTL))
-        send_reset_link(email, f"{settings.app_url}/reset?token={raw}")
+        send_reset_link(email, f"{settings.app_url}/reset?token={raw}", new=user[1])
         logger.info(f"auth reset link sent user={user[0]}")
     except Exception:
         logger.exception("auth reset email failed")

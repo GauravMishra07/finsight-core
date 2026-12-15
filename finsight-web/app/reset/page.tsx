@@ -2,7 +2,7 @@
 import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { resetPassword } from "@/lib/auth";
+import { PASSWORD_PATTERN, PASSWORD_RULE, resetPassword } from "@/lib/auth";
 
 const input =
   "h-11 w-full rounded-lg border border-line bg-surface px-3 text-base outline-none focus:border-accent focus:ring-2 focus:ring-accent/25";
@@ -41,8 +41,8 @@ function ResetForm() {
     <form method="post" onSubmit={submit} className="flex flex-col gap-3">
       <label className="flex flex-col gap-1 text-sm">
         New password
-        <input name="password" type="password" required minLength={10} maxLength={128} autoComplete="new-password" className={input} autoFocus />
-        <span className="text-xs text-muted">At least 10 characters. This signs you out everywhere else.</span>
+        <input name="password" type="password" required pattern={PASSWORD_PATTERN} title={PASSWORD_RULE} minLength={10} maxLength={128} autoComplete="new-password" className={input} autoFocus />
+        <span className="text-xs text-muted">Use {PASSWORD_RULE}. This signs you out everywhere else.</span>
       </label>
       <label className="flex flex-col gap-1 text-sm">
         Confirm new password
@@ -59,7 +59,7 @@ function ResetForm() {
 export default function ResetPage() {
   return (
     <main className="mx-auto max-w-sm px-4 py-12 sm:py-20">
-      <h1 className="mb-6 text-2xl font-semibold tracking-tight">Set a new password</h1>
+      <h1 className="mb-6 text-2xl font-semibold tracking-tight">Set your password</h1>
       <Suspense>
         <ResetForm />
       </Suspense>
