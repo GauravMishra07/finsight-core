@@ -42,8 +42,8 @@ export default function AppHome({ email }: { email: string }) {
     if (ticker) router.push(`/report?t=${encodeURIComponent(ticker)}`);
   };
 
-  // The S&P 500 list opens only when the user types a space (works with phone keyboards too, where keydown
-  // often reports no key); typing alone or focusing the box keeps it closed.
+  // The S&P 500 list opens as the user types (matches by ticker or name prefix), or with the full list on a space;
+  // read in onChange, so phone keyboards work too (their keydown often reports no key). Focusing alone keeps it closed.
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const s = q.trim().toLowerCase();
@@ -113,7 +113,7 @@ export default function AppHome({ email }: { email: string }) {
                 value={q}
                 onChange={(e) => {
                   const v = e.target.value;
-                  if (v.endsWith(" ")) setOpen(true);
+                  setOpen(v.trim() !== "" || v.endsWith(" "));
                   setQ(v.trimStart());
                   setActive(-1);
                 }}
@@ -168,7 +168,7 @@ export default function AppHome({ email }: { email: string }) {
           </form>
           <p id="search-hint" className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-muted">
             <span>
-              Press <kbd className={kbd}>Space</kbd> to browse the S&amp;P 500
+              Type to search, or press <kbd className={kbd}>Space</kbd> to browse the S&amp;P 500
             </span>
             <span className="hidden sm:inline">
               <kbd className={kbd}>↑</kbd> <kbd className={kbd}>↓</kbd> to move, <kbd className={kbd}>Enter</kbd> to pick
