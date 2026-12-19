@@ -77,14 +77,17 @@ export function byYear(metrics: Metrics, labels: string[]): Record<string, numbe
 
 const div = (a: number | null, b: number | null) => (a === null || b === null || b === 0 ? null : a / b);
 
-export type Ratio = { label: string; value: number | null; unit: "x" | "%"; band: string | null; level: "good" | "warn" | "crit" | null };
+export type Ratio = {
+  label: string; value: number | null; unit: "x" | "%"; band: string | null; level: "good" | "warn" | "crit" | null;
+  bounds: [number, number]; higherIsBetter: boolean; // the band edges, for gauges
+};
 
 // shortcut: one generic band per ratio, not sector-specific; upgrade if users need sector benchmarks.
-function band(v: number | null, [lo, hi]: [number, number], higherIsBetter: boolean, names: [string, string, string]) {
-  if (v === null) return { band: null, level: null };
-  const i = v < lo ? 0 : v <= hi ? 1 : 2;
+function band(v: number | null, bounds: [number, number], higherIsBetter: boolean, names: [string, string, string]) {
+  if (v === null) return { band: null, level: null, bounds, higherIsBetter };
+  const i = v < bounds[0] ? 0 : v <= bounds[1] ? 1 : 2;
   const levels = higherIsBetter ? (["crit", "warn", "good"] as const) : (["good", "warn", "crit"] as const);
-  return { band: names[i], level: levels[i] };
+  return { band: names[i], level: levels[i], bounds, higherIsBetter };
 }
 
 type Vals = { rev: number | null; ni: number | null; assets: number | null; liab: number | null; eq: number | null };

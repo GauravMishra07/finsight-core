@@ -4,9 +4,8 @@ import Link from "next/link";
 import {
   ArrowRight, Bot, Calculator, FileSearch, FileText, LineChart, Lock, Newspaper, ShieldCheck, Sparkles, Users, Zap,
 } from "lucide-react";
-import { PRESETS } from "./AppHome";
 import VerdictBadge from "./VerdictBadge";
-import { getSample } from "@/lib/api";
+import { getSample, PRESETS } from "@/lib/api";
 import { latest, pct, usd, verdictFromMemo, yoy, type Report } from "@/lib/finance";
 
 const FEATURES = [
@@ -47,8 +46,8 @@ const eyebrow = "reveal text-center text-sm font-medium text-accent";
 const h2 = "reveal mt-2 text-center text-2xl font-semibold tracking-tight sm:text-4xl";
 const section = "mx-auto max-w-6xl px-4 py-14 sm:py-24";
 /** A slide in a Rail: most of the screen wide on phones, a normal grid cell from sm up. */
-const slide = "w-[84%] shrink-0 snap-start sm:w-auto";
-const calm = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+export const slide = "w-[84%] shrink-0 snap-start sm:w-auto";
+export const calm = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const scrollToChild = (el: HTMLElement | null, k: number) => {
   const c = el?.children[k] as HTMLElement | undefined;
@@ -56,7 +55,7 @@ const scrollToChild = (el: HTMLElement | null, k: number) => {
 };
 
 /** Swipeable row with dots on phones; from sm up the `grid` classes take over and the dots hide. */
-function Rail({ children, label, grid = "", auto = 0, dotsOnly = false }: { children: ReactNode; label: string; grid?: string; auto?: number; dotsOnly?: boolean }) {
+export function Rail({ children, label, grid = "", auto = 0, dotsOnly = false }: { children: ReactNode; label: string; grid?: string; auto?: number; dotsOnly?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const [i, setI] = useState(0);
   const [held, setHeld] = useState(false);
@@ -161,14 +160,14 @@ function CountUp({ to, suffix }: { to: number; suffix: string }) {
 }
 
 /** Cards light up under the pointer. */
-const spot = (e: MouseEvent<HTMLElement>) => {
+export const spot = (e: MouseEvent<HTMLElement>) => {
   const r = e.currentTarget.getBoundingClientRect();
   e.currentTarget.style.setProperty("--mx", `${e.clientX - r.left}px`);
   e.currentTarget.style.setProperty("--my", `${e.clientY - r.top}px`);
 };
 
 /** One sample report per ticker, fetched once and shared by the phone hero and the demo cards. */
-function useSamples() {
+export function useSamples() {
   const [s, setS] = useState<Record<string, Report | null>>({});
   useEffect(() => {
     PRESETS.forEach(([t]) => getSample(t).then((r) => setS((cur) => ({ ...cur, [t]: r }))));
@@ -176,7 +175,7 @@ function useSamples() {
   return s;
 }
 
-function Spark({ r }: { r: Report }) {
+export function Spark({ r }: { r: Report }) {
   const vals = (r.financial_metrics?.["Revenue"]?.history ?? []).map((p) => p.val);
   if (vals.length < 2) return null;
   const lo = Math.min(...vals), hi = Math.max(...vals);
@@ -190,7 +189,7 @@ function Spark({ r }: { r: Report }) {
 }
 
 /** Phone hero: real figures from the sample reports as crisp swipeable cards (a screenshot is unreadable at 390 px). */
-function LiveCard({ ticker, name, r }: { ticker: string; name: string; r: Report | null | undefined }) {
+export function LiveCard({ ticker, name, r }: { ticker: string; name: string; r: Report | null | undefined }) {
   const m = r?.financial_metrics ?? {};
   const rev = latest(m["Revenue"]);
   const ni = latest(m["Net Income"]);

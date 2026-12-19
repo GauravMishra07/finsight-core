@@ -7,7 +7,9 @@ import AnalysisProgress, { type ProgressEvent } from "./AnalysisProgress";
 import Competitors from "./Competitors";
 import Copilot, { CHAT_DEFAULT } from "./Copilot";
 import Dashboard from "./Dashboard";
+import MacroRisk from "./MacroRisk";
 import Markdown from "./Markdown";
+import Pipeline from "./Pipeline";
 import RunDetails from "./RunDetails";
 import VerdictBadge from "./VerdictBadge";
 import VerificationLine from "./VerificationLine";
@@ -16,7 +18,7 @@ import { LOGIN_REQUIRED, useUser } from "@/lib/auth";
 import { getReport, saveReport } from "@/lib/store";
 import { verdictFromMemo, type Report } from "@/lib/finance";
 
-const TABS = ["Dashboard", "Memo", "Macro & risk", "Competitors", "Pipeline & R&D", "Run details"] as const;
+const TABS = ["Dashboard", "Memo", "Competitors", "Pipeline & R&D", "Macro & risk", "Run details"] as const;
 type Tab = (typeof TABS)[number];
 
 const CHAT_KEY = "finsight:chatWidth";
@@ -187,16 +189,11 @@ export default function ReportView() {
               <Markdown highlight={report.verification?.ungrounded}>{memo}</Markdown>
             </article>
           )}
-          {tab === "Macro & risk" && (
-            <div className="grid gap-4 xl:grid-cols-2">
-              <Panel title="Quantitative risk analysis">{report.risk_analysis}</Panel>
-              <Panel title="Macro and sector headwinds">{report.macro_analysis}</Panel>
-            </div>
-          )}
           {tab === "Competitors" && (
             <Competitors ticker={ticker} metrics={report.financial_metrics ?? {}} competitors={report.competitors} fallback={report.competitor_analysis} />
           )}
-          {tab === "Pipeline & R&D" && <Panel title="Upcoming projects and R&D">{report.upcoming_projects}</Panel>}
+          {tab === "Pipeline & R&D" && <Pipeline text={report.upcoming_projects} />}
+          {tab === "Macro & risk" && <MacroRisk metrics={report.financial_metrics ?? {}} risk={report.risk_analysis} macro={report.macro_analysis} />}
           {tab === "Run details" && <RunDetails t={report.telemetry} cached={report.cached} />}
         </div>
       </main>
@@ -211,15 +208,6 @@ export default function ReportView() {
         </button>
       )}
     </div>
-  );
-}
-
-function Panel({ title, children }: { title: string; children: string | null | undefined }) {
-  return (
-    <section className="max-w-3xl rounded-lg border border-line bg-surface p-6">
-      <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted">{title}</h2>
-      <Markdown>{children}</Markdown>
-    </section>
   );
 }
 
