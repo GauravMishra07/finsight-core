@@ -14,7 +14,7 @@ from fastapi import HTTPException
 
 from api import AnalyzeRequest, generate_memo
 
-PRESETS = ["MSFT", "AAPL", "NVDA"]  # keep in sync with PRESETS in finsight-web/components/AppHome.tsx
+PRESETS = ["MSFT", "AAPL", "NVDA"]  # keep in sync with PRESETS in finsight-web/lib/api.ts
 OUT = Path(__file__).resolve().parents[1] / "finsight-web" / "public" / "samples"
 
 

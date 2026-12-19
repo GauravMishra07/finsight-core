@@ -37,6 +37,13 @@ async function call<T>(url: string, init: RequestInit, timeoutMs: number, signed
 /** Render's free tier sleeps after 15 min idle; one ping wakes it (~50 s). */
 export const wake = () => call<{ status: string }>(HEALTH, { method: "GET" }, 90_000, false).then(() => true);
 
+/** [ticker, name] of the shipped samples; keep in sync with PRESETS in scripts/build_samples.py. */
+export const PRESETS = [
+  ["MSFT", "Microsoft"],
+  ["AAPL", "Apple"],
+  ["NVDA", "Nvidia"],
+];
+
 /** Pre-generated report shipped with the site (scripts/build_samples.py), or null. Opens presets instantly while the backend sleeps. */
 export const getSample = (ticker: string): Promise<Report | null> =>
   fetch(`/samples/${encodeURIComponent(ticker.toUpperCase())}.json`)
