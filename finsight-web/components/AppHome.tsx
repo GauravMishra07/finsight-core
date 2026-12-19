@@ -88,7 +88,7 @@ export default function AppHome({ email }: { email: string }) {
             <span className="truncate">Signed in as {email}</span>
           </p>
           <h1 className="word-in mx-auto mt-5 max-w-3xl text-[2rem] font-semibold leading-[1.1] tracking-tight sm:text-5xl">
-            Which company are we <span className="text-gradient">underwriting</span> today?
+            Which US company are we <span className="text-gradient">underwriting</span> today?
           </h1>
           <p className="mx-auto mt-4 max-w-2xl text-ink-2 sm:text-lg">
             Enter a ticker or company name.<span className="hidden sm:inline"> FinSight reads the latest SEC 10-K, pulls audited
