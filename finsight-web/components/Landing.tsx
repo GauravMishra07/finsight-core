@@ -5,6 +5,7 @@ import {
   ArrowRight, Bot, Calculator, FileSearch, FileText, LineChart, Lock, Newspaper, ShieldCheck, Sparkles, Users, Zap,
 } from "lucide-react";
 import VerdictBadge from "./VerdictBadge";
+import AgentCrew from "./AgentCrew";
 import { getSample, PRESETS } from "@/lib/api";
 import { latest, pct, usd, verdictFromMemo, yoy, type Report } from "@/lib/finance";
 
@@ -260,10 +261,10 @@ function HeroStage({ msft }: { msft: Report | null | undefined }) {
           </span>
         </div>
       )}
-      <div className="float-b absolute -bottom-5 left-[12%] flex items-center gap-2 rounded-full border border-line bg-surface/90 px-4 py-2 text-sm shadow-xl backdrop-blur">
+      <a href="#agents" className="float-b absolute -bottom-5 left-[12%] flex items-center gap-2 rounded-full border border-line bg-surface/90 px-4 py-2 text-sm shadow-xl backdrop-blur transition hover:border-accent">
         <span className="pulse-dot size-2 rounded-full bg-good" aria-hidden />
         6 agents · memo written and checked
-      </div>
+      </a>
     </div>
   );
 }
@@ -501,6 +502,20 @@ export default function Landing() {
               </div>
             ))}
           </Rail>
+        </div>
+      </section>
+
+      {/* The six agents */}
+      <section id="agents" className="scroll-mt-16 border-t border-line">
+        <div className={section}>
+          <p className={eyebrow}>Meet the agents</p>
+          <h2 className={h2}>Six agents, one memo you can trust</h2>
+          <p className="reveal mx-auto mt-3 max-w-2xl text-center text-sm text-ink-2 sm:text-base">
+            Four analysts research in parallel, an underwriter writes, and a critic checks every figure. Tap an agent, or watch them work.
+          </p>
+          <div className="reveal mt-8 sm:mt-12">
+            <AgentCrew r={samples.MSFT} />
+          </div>
         </div>
       </section>
 
