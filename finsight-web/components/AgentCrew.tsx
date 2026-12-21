@@ -18,7 +18,7 @@ const AGENTS = [
   { key: "underwriter", icon: FileText, name: "Underwriter", stage: 2, line: "Writes the credit memo and makes the call.",
     reads: "Everything the four analysts found", does: "Drafts the memo in fixed sections, from business overview to a final Approve, Review or Decline recommendation with its reasons.", gives: "A draft memo with a verdict" },
   { key: "critic", icon: ShieldCheck, name: "Critic", stage: 3, line: "Checks every $ and % figure before you see it.",
-    reads: "The draft and the SEC data", does: "Traces each figure to the value its sentence claims, using rules, not a model. A mismatch sends the draft back with the right number, at most twice.", gives: "A verified memo and its traced share" },
+    reads: "The draft and the SEC data", does: "Traces each figure to the value its sentence claims, using rules, not a model. Any figure that doesn't match goes back to the underwriter with the correct value, and anything it can't confirm is flagged for you in the memo.", gives: "A verified memo and its traced share" },
 ];
 const STAGES = ["Step 1 · side by side", "Step 2 · side by side", "Step 3", "Step 4"];
 const PLAY_MS = 6500; // any run replays in this long, so a slow one doesn't drag
@@ -200,7 +200,7 @@ export default function AgentCrew({ r }: { r: Report | null | undefined }) {
                 {s === 3 && (
                   <p className="mt-2 flex items-start gap-1.5 text-xs text-ink-2 md:absolute md:inset-x-0 md:top-full">
                     <RotateCcw size={13} className="mt-0.5 shrink-0 text-accent" aria-hidden />
-                    Sends the draft back to the underwriter if a figure doesn&apos;t trace (at most twice)
+                    Sends any mismatched figure back to the underwriter to fix, and flags anything it can&apos;t confirm
                   </p>
                 )}
               </div>
@@ -220,7 +220,7 @@ export default function AgentCrew({ r }: { r: Report | null | undefined }) {
             className="inline-flex h-10 items-center gap-2 rounded-xl border border-line bg-surface px-4 text-sm font-medium transition hover:-translate-y-0.5 hover:border-accent active:scale-[0.97]"
           >
             {t === null ? <Play size={15} className="text-accent" aria-hidden /> : <RotateCcw size={15} className="text-accent" aria-hidden />}
-            {real ? "Replay the real Microsoft run" : "Play a run"}
+            Example: Microsoft
           </button>
           <div className="min-w-40 flex-1">
             <div className="h-1.5 overflow-hidden rounded-full bg-surface-2">
