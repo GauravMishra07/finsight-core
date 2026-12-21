@@ -19,3 +19,7 @@ Thumbs.db
 # promo video project (kept locally, not in the repo)
 promo/
 .neon
+
+# Claude Code personal settings
+.claude/settings.local.json
+.claude/kit-trimmed
