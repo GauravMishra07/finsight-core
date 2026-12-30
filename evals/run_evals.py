@@ -37,8 +37,8 @@ from src.rag.vector_store import vector_store
 
 CACHE = ROOT / "evals" / ".cache"
 GOLDEN = {g["ticker"]: g for g in json.loads((ROOT / "evals" / "golden.json").read_text(encoding="utf-8"))}
-KS = [3, 6, 10, 15]
-CHAT_K = 6  # top_k in api.answer_question
+KS = [3, 6, 8, 10, 15]
+CHAT_K = 8  # top_k in api.answer_question
 JUDGE = os.getenv("EVAL_JUDGE", "groq")  # groq | gemini (both free tiers) | openai | claude (plan, via CLI)
 JUDGE_URLS = {"groq": "https://api.groq.com/openai/v1",
               "gemini": "https://generativelanguage.googleapis.com/v1beta/openai/"}
@@ -260,7 +260,7 @@ def retrieval_suite(tickers, use_judge):
         g = GOLDEN[inputs["ticker"]]
         emb = await asyncio.to_thread(embedder.embed_query, inputs["question"])
         hits = await asyncio.to_thread(vector_store.search, tenant_id=f"{g['ticker']}__{g['accession']}",
-                                       query_embedding=emb, top_k=max(KS))
+                                       query_embedding=emb, top_k=max(KS), query=inputs["question"])
         return {"chunks": [h["metadata"]["text"] for h in hits]}
 
     async def evaluator(inputs, outputs, reference_outputs):

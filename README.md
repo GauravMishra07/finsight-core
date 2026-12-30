@@ -8,7 +8,7 @@ The application has a decoupled architecture: a **FastAPI** backend running a La
 
 ## ✨ Key Features
 * **Audited Financials, Not Guesses:** Numbers come straight from the SEC's XBRL data (last 5 fiscal years), never from the LLM.
-* **Semantic RAG Search:** Cleans and chunks the 10-K, embeds it with Pinecone hosted inference, and retrieves the passages that matter (projects, R&D, strategy, risks).
+* **Hybrid RAG Search:** Cleans and chunks the 10-K, embeds it with Pinecone hosted inference, and retrieves the passages that matter; the copilot merges vector and BM25 keyword rankings (projects, R&D, strategy, risks).
 * **Real-Time News:** DuckDuckGo news and web results are blended in to contrast the filing with today's headlines.
 * **Competitor Benchmarking:** Identifies peers with a threat level, and pulls audited SEC metrics for up to 4 listed competitors.
 * **Conversational Copilot:** Ask follow-up questions; answers are grounded in the filing and the audited metrics.
@@ -91,6 +91,7 @@ finsight-core/
 │   └── rag/
 │       ├── chunker.py        # HTML cleaning and text splitting
 │       ├── embedder.py       # Pinecone hosted embeddings
+│       ├── hybrid.py         # BM25 + vector rank fusion for the copilot's search
 │       └── vector_store.py   # Pinecone connection and batch upserting
 ├── tests/                    # Backend tests (offline + live e2e)
 ├── finsight-web/             # Next.js frontend (deployed to Vercel)
@@ -139,7 +140,7 @@ cd finsight-web && node --test lib/finance.test.ts
 |---|---|
 | `memo` | numeric grounding, metric accuracy, headings, verdict parsed/stability (deterministic); memo / risk / macro faithfulness, verdict justified, gaps acknowledged (RAGAS judge) |
 | `chat` | faithfulness, answer relevancy, answer correct (pass/fail against the reference); refusal on unanswerable questions |
-| `retrieval` | hit@3/6/10/15, MRR (deterministic); context precision, context recall (RAGAS judge) |
+| `retrieval` | hit@3/6/8/10/15, MRR (deterministic); context precision, context recall (RAGAS judge) |
 
 ```bash
 .venv/Scripts/python -m pip install -r evals/requirements-eval.txt
