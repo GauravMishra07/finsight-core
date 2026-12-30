@@ -23,3 +23,6 @@ promo/
 # Claude Code personal settings
 .claude/settings.local.json
 .claude/kit-trimmed
+
+# Local evaluation notes
+evaluation_progress.md
