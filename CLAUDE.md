@@ -61,6 +61,7 @@ Three LangGraph supersteps, (extractor + filing search ∥ news) → (risk_analy
 .venv/Scripts/python -m tests.test_llm                 # offline; Groq retry/fallback, stubbed client
 .venv/Scripts/python -m tests.test_graph               # offline; supersteps overlap, underwriter runs once, critic loop bounded
 .venv/Scripts/python -m tests.test_copilot             # offline; tool loop, round cap, safe calculate
+.venv/Scripts/python -m tests.test_hybrid              # offline; copilot search ranking (BM25 + vector fusion)
 .venv/Scripts/python -m tests.test_grounding           # offline; critic figure checks (real false positives)
 .venv/Scripts/python -m tests.test_auth_security       # offline
 TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5433/finsight TEST_REDIS_URL=redis://localhost:6380/0 \

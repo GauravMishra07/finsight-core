@@ -281,7 +281,8 @@ def _answer(request: ChatRequest) -> tuple[str, list[str]]:
     matches = vector_store.search(
         tenant_id=request.tenant_id,
         query_embedding=query_emb,
-        top_k=6
+        top_k=8,
+        query=request.user_query,
     )
     chunks = [m["metadata"]["text"] for m in matches]
     retrieved_context = "\n...\n".join(chunks)

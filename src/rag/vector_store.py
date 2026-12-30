@@ -4,11 +4,13 @@ from pinecone import Pinecone, ServerlessSpec
 from config.settings import settings
 from config.logger import setup_logger
 from config.telemetry import step
+from src.rag.hybrid import hybrid_order
 from typing import List, Dict, Any
 
 logger = setup_logger(__name__)
 
 class PineconeManager:
+    CANDIDATES = 50  # vector matches re-ranked when search() gets the query text
     EMBEDDING_DIM = 1024  # must match the embedder (multilingual-e5-large)
 
     def __init__(self):
@@ -72,20 +74,23 @@ class PineconeManager:
 
         logger.info(f"Successfully upserted {len(vectors)} chunks into namespace '{tenant_id}' ({document_id})")
 
-    # search() stays exactly as it is
-
     @step("pinecone.search", "retriever")
-    def search(self, tenant_id: str, query_embedding: List[float], top_k: int = 5) -> List[Dict[str, Any]]:
+    def search(self, tenant_id: str, query_embedding: List[float], top_k: int = 5,
+               query: str = "") -> List[Dict[str, Any]]:
         """
-        Searches ONLY within the specific tenant's namespace.
+        Searches ONLY within the specific tenant's namespace. With `query`, ranks by vector and keywords combined.
         """
         response = self.index.query(
             namespace=tenant_id,
             vector=query_embedding,
-            top_k=top_k,
+            top_k=max(top_k, self.CANDIDATES) if query else top_k,
             include_metadata=True
         )
-        return response.get("matches", [])
+        matches = response.get("matches", [])
+        if query:
+            order = hybrid_order(query, [(m.get("metadata") or {}).get("text", "") for m in matches])
+            matches = [matches[i] for i in order[:top_k]]
+        return matches
 
 # Singleton instance
 vector_store = PineconeManager()

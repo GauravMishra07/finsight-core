@@ -23,7 +23,7 @@ MAX_RESULT = 4000  # chars per tool result
 
 SEARCH = {"type": "function", "function": {
     "name": "search_filing",
-    "description": "Semantic search over this company's latest 10-K. Use when the excerpts in the prompt don't "
+    "description": "Semantic and keyword search over this company's latest 10-K. Use when the excerpts in the prompt don't "
                    "cover the question. Ask a focused query, e.g. 'long-term debt maturities' or 'segment revenue'.",
     "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}}
 CALCULATE = {"type": "function", "function": {
@@ -65,7 +65,8 @@ def calculate(expression: str) -> str:
 
 @step("copilot.search_filing")
 def search_filing(tenant_id: str, query: str) -> list[str]:
-    matches = vector_store.search(tenant_id=tenant_id, query_embedding=embedder.embed_query(query), top_k=SEARCH_K)
+    matches = vector_store.search(tenant_id=tenant_id, query_embedding=embedder.embed_query(query), top_k=SEARCH_K,
+                                  query=query)
     return [m["metadata"]["text"] for m in matches if m.get("metadata", {}).get("text")]
 
 
