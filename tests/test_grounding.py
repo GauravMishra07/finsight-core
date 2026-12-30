@@ -53,6 +53,29 @@ def test_correct_figures_pass():
     assert probs[0]["expected"][0] == "Net Income growth FY2022→FY2026 = -52.7%"  # the right hint, not an equity ratio
 
 
+def test_ratio_is_never_corrected_to_a_growth_rate():
+    # Real case (TSLA): the critic had a correct 59.6% equity-to-asset ratio replaced by a 63.1% equity growth rate.
+    M4 = {"Total Assets": {"value": "$1", "history": h(("2022", 82.3e9), ("2024", 122e9), ("2025", 137.806e9))},
+          "Stockholders Equity": {"value": "$1", "history": h(("2022", 44.7e9), ("2024", 72.9e9), ("2025", 82.137e9))}}
+    line = "- **Equity\u2011to\u2011Asset** ratio is **\u2248%s\u202f%%** ($82.137 bn / $137.806 bn)."
+    assert check_figures(line % "59.6", M4, []) == (1.0, [])
+    _, probs = check_figures(line % "75.0", M4, [])  # a wrong ratio is still caught, with the right ratio as the hint
+    assert probs[0]["raw"].startswith("75.0") and "Stockholders Equity / Total Assets (FY2025) = 59.6%" in probs[0]["expected"]
+    # the denominator has a name we don't know: no hint rather than a growth rate
+    assert check_figures("Equity to capital employed is 59.6%.", M4, []) == (1.0, [])
+    assert check_figures("Equity to capital employed is 90%.", M4, [])[1][0]["expected"] == []
+
+
+def test_respectively_pairs_figures_across_clauses():
+    # Real case (TSLA): the correct 4.0% net margin was flagged because its clause only named EBITDA.
+    M5 = {"Revenue": {"value": "$1", "history": h(("2024", 97.69e9), ("2025", 94.827e9))},
+          "Net Income": {"value": "$1", "history": h(("2024", 7.091e9), ("2025", 3.794e9))},
+          "EBITDA": {"value": "$1", "history": h(("2024", 11.2e9), ("2025", 9.385e9))}}
+    memo = "Net income and EBITDA margins fell to %s % and 9.9 % respectively in FY2025."
+    assert check_figures(memo.replace("%s", "4.0"), M5, []) == (1.0, [])
+    assert [p["raw"] for p in check_figures(memo.replace("%s", "25.0"), M5, [])[1]] == ["25.0 %"]
+
+
 def test_bank_style_figures():
     M3 = {"Revenue": {"value": "$1", "history": h(("2023", 100e9), ("2024", 110e9), ("2025", 113.08e9))},
           "Net Income": {"value": "$1", "history": h(("2023", 29.3e9), ("2024", 33e9), ("2025", 35.4e9))},

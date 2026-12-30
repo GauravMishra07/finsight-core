@@ -73,8 +73,8 @@ ALIASES = {
     "Revenue": ("revenue", "revenues", "sales", "top line", "top-line"),
     "Net Income": ("net income", "net profit", "net earnings", "net margin", "profit margin"),
     "EBITDA": ("ebitda",),
-    "Total Assets": ("total assets", "assets"),
-    "Total Liabilities": ("liabilities", "debt"),
+    "Total Assets": ("total assets", "assets", "asset"),
+    "Total Liabilities": ("liabilities", "liability", "debt"),
     "Stockholders Equity": ("equity", "net worth", "book value"),
     "Market Cap": ("market cap", "market capitalization", "market value"),
 }
@@ -166,7 +166,9 @@ _CLAUSE_BREAK = re.compile(r",\s|[;()|]|\b(?:and|while|whereas|but)\b", re.I)
 def _clause(memo: str, start: int, sentence: str) -> str:
     """The clause of `sentence` around the figure at memo position `start`: "EBITDA margin rose from 51% in 2022"
     out of "..., and the balance sheet (Debt-to-Equity 0.31) ...", so metrics named elsewhere in the sentence
-    can't vouch for it by coincidence."""
+    can't vouch for it by coincidence. "A and B were 1% and 2%, respectively" pairs across clauses: use it whole."""
+    if re.search(r"\brespectively\b", sentence, re.I):
+        return sentence
     line_start = memo.rfind("\n", 0, start) + 1
     pos = memo[line_start:].find(sentence)
     pos = start - line_start - pos if pos >= 0 else 0
@@ -279,6 +281,8 @@ def check_figures(memo: str, financial_metrics: dict, contexts: list[str]) -> tu
         short = len(re.sub(r"[*_`#|\-\s]", "", sentence)) < 30
         context = f"{_parent(memo, m.start(), s)} {sentence}" if short and not _named(sentence, s) else sentence
         cands = _candidates(context, _clause(memo, m.start(), sentence), kind, s)
+        if kind == "pct" and not _GROWTH.search(context) and all(" growth " in c[0] for c in cands):
+            cands = []  # a ratio to something we don't recognise: a growth rate would be a confidently wrong hint
         if cands:
             if "margin" in _clause(memo, m.start(), sentence).lower():  # "margin rose from 51%": a margin, not a growth rate
                 cands = [c for c in cands if " / Revenue" in c[0]] or cands
@@ -293,11 +297,12 @@ def check_figures(memo: str, financial_metrics: dict, contexts: list[str]) -> tu
         if not ok:
             fmt = (lambda v: f"{v:.1f}%") if kind == "pct" else _money
             # Most likely meaning first: growth when the sentence talks about change, margins when it says
-            # "margin", then the closest value.
+            # "margin", other ratios when it's a plain percentage, then the closest value.
             margin, growth = "margin" in context.lower(), bool(_GROWTH.search(context))
 
             def likely(c):
-                return (not ((growth and ("growth" in c[0] or "change in" in c[0])) or (margin and " / Revenue" in c[0])),
+                return (not ((growth and ("growth" in c[0] or "change in" in c[0])) or (margin and " / Revenue" in c[0])
+                             or (kind == "pct" and not growth and not margin and " / " in c[0])),
                         abs(abs(c[1]) - x))
             closest = sorted(cands, key=likely)[:4]
             problems.append({"raw": m.group(0), "sentence": sentence[:240],

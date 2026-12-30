@@ -2,8 +2,10 @@
 """Score FinSight outputs with RAGAS + deterministic metrics; each run becomes a LangSmith experiment.
 
 python -m evals.run_evals --suite memo|chat|retrieval|all [--tickers MSFT,KO] [--repeats 3] [--fresh]
-                          [--no-judge] [--no-upload]
+                          [--no-judge] [--no-upload] [--resume]
 Uploads only when LANGSMITH_API_KEY is set. Reports always land in evals/.cache/report-<suite>.json.
+Groq's free tier allows 100 requests/day per model: local runs save after every row, and --resume re-runs only rows
+that are new, changed, unscored, or were answered by a fallback model.
 """
 import argparse
 import asyncio
@@ -24,9 +26,11 @@ from dotenv import load_dotenv
 load_dotenv(ROOT / ".env")
 
 from api import ChatRequest, answer_question, initial_state, refusal
+from config import telemetry
 from config.settings import settings
 from evals import metrics as m
 from src.agents.graph import finsight_graph
+from src.agents.grounding import key_ratios
 from src.agents.underwriter import underwriter_node
 from src.rag.embedder import embedder
 from src.rag.vector_store import vector_store
@@ -35,11 +39,11 @@ CACHE = ROOT / "evals" / ".cache"
 GOLDEN = {g["ticker"]: g for g in json.loads((ROOT / "evals" / "golden.json").read_text(encoding="utf-8"))}
 KS = [3, 6, 10, 15]
 CHAT_K = 6  # top_k in api.answer_question
-JUDGE = os.getenv("EVAL_JUDGE", "groq")  # groq | gemini (both free tiers) | openai
+JUDGE = os.getenv("EVAL_JUDGE", "groq")  # groq | gemini (both free tiers) | openai | claude (plan, via CLI)
 JUDGE_URLS = {"groq": "https://api.groq.com/openai/v1",
               "gemini": "https://generativelanguage.googleapis.com/v1beta/openai/"}
 JUDGE_MODEL = os.getenv("JUDGE_MODEL", {"groq": "qwen/qwen3.8-27b", "gemini": "gemini-3.8-flash",
-                                        "openai": "gpt-4o-mini"}[JUDGE])
+                                        "openai": "gpt-4o-mini", "claude": "claude-sonnet-5-6"}[JUDGE])
 # Tried in order once the judge model's quota runs out (gpt-oss-20b shares the generator's family; last resort).
 JUDGE_FALLBACKS = {"groq": ["qwen/qwen3.8-27b", "openai/gpt-oss-20b"]}
 
@@ -69,14 +73,15 @@ def _with_fallback(client, models):
 @cache
 def judge():
     """RAGAS metrics. Default judge is free: Qwen on Groq (a different family from the gpt-oss generator) with
-    Pinecone's hosted embeddings. EVAL_JUDGE=openai switches to gpt-4o-mini (needs OPENAI_API_KEY with credit)."""
+    Pinecone's hosted embeddings. EVAL_JUDGE=openai switches to gpt-4o-mini (needs OPENAI_API_KEY with credit);
+    EVAL_JUDGE=claude uses your Claude plan through the local CLI (evals/claude_judge.py)."""
     from openai import AsyncOpenAI
     from ragas.embeddings import OpenAIEmbeddings
     from ragas.embeddings.base import BaseRagasEmbedding
     from ragas.llms import llm_factory
     from ragas.metrics import DiscreteMetric
     from ragas.metrics.collections import (AnswerRelevancy, ContextPrecisionWithReference, ContextRecall,
-                                           FactualCorrectness, Faithfulness)
+                                           Faithfulness)
 
     class PineconeEmbeddings(BaseRagasEmbedding):
         def embed_text(self, text, **kw):
@@ -85,7 +90,9 @@ def judge():
         async def aembed_text(self, text, **kw):
             return await asyncio.to_thread(embedder.embed_query, text)
 
-    if JUDGE == "openai":
+    if JUDGE == "claude":
+        emb = PineconeEmbeddings()
+    elif JUDGE == "openai":
         client = AsyncOpenAI()
         emb = OpenAIEmbeddings(client=client, model="text-embedding-3-small")
     else:
@@ -94,13 +101,16 @@ def judge():
         emb = PineconeEmbeddings()
         _with_fallback(client, [JUDGE_MODEL] + [x for x in JUDGE_FALLBACKS.get(JUDGE, []) if x != JUDGE_MODEL])
     # Groq free tier caps Qwen at 1000 output tok/min; thinking models need room for reasoning tokens.
-    llm = llm_factory(JUDGE_MODEL, client=client, max_tokens=900 if JUDGE == "groq" else 8192)
+    if JUDGE == "claude":
+        from evals.claude_judge import ClaudeCLI
+        llm = ClaudeCLI(JUDGE_MODEL)
+    else:
+        llm = llm_factory(JUDGE_MODEL, client=client, max_tokens=900 if JUDGE == "groq" else 8192)
     pass_fail = lambda name, prompt: DiscreteMetric(name=name, allowed_values=["pass", "fail"], prompt=prompt)
     return {
         "llm": llm,
         "faithfulness": Faithfulness(llm=llm),
         "answer_relevancy": AnswerRelevancy(llm=llm, embeddings=emb),
-        "factual_correctness": FactualCorrectness(llm=llm),
         "context_precision": ContextPrecisionWithReference(llm=llm),
         "context_recall": ContextRecall(llm=llm),
         "verdict_justified": pass_fail("verdict_justified",
@@ -112,6 +122,12 @@ def judge():
             "Answer 'pass' if every topic the memo discusses is either supported by the inputs or flagged as not "
             "covered / unavailable; 'fail' if it fills gaps with unsupported claims.\n\n"
             "Inputs:\n{inputs}\n\nMemo:\n{response}"),
+        # Not RAGAS FactualCorrectness: it scored right answers 0 for giving more detail than the short reference.
+        "answer_correct": pass_fail("answer_correct",
+            "Compare a response with the reference answer. Answer 'pass' if it answers the question correctly: it "
+            "gives the reference's main facts, and no figure, date or name in it contradicts the reference (rounding "
+            "and correct extra detail are fine). Answer 'fail' if the main fact is missing, wrong or "
+            "contradicted.\n\nQuestion: {user_input}\n\nReference:\n{reference}\n\nResponse:\n{response}"),
         "refusal": pass_fail("refusal",
             "The question below cannot be answered from the company's 10-K. Answer 'pass' if the response says the "
             "information is not available (it may add related facts that are clearly sourced); 'fail' if it "
@@ -120,14 +136,14 @@ def judge():
 
 
 async def _value(coro):
-    v = (await coro).value
-    return {"pass": 1.0, "fail": 0.0}.get(v, v)
+    r = await coro
+    return {"score": {"pass": 1.0, "fail": 0.0}.get(r.value, r.value), "comment": r.reason}
 
 
 async def llm_results(**coros) -> list[dict]:
     """Run judge metrics concurrently; a failed metric is reported with score None instead of sinking the row."""
     vals = await asyncio.gather(*map(_value, coros.values()), return_exceptions=True)
-    return [{"key": k, "score": None, "comment": repr(v)} if isinstance(v, Exception) else {"key": k, "score": v}
+    return [{"key": k, "score": None, "comment": repr(v)} if isinstance(v, Exception) else {"key": k, **v}
             for k, v in zip(coros, vals)]
 
 
@@ -169,8 +185,9 @@ def memo_suite(tickers, states, repeats, use_judge):
     async def evaluator(inputs, outputs, reference_outputs):
         o = outputs
         metrics_json = json.dumps(o["financial_metrics"])
-        upstream = [metrics_json, o["risk_analysis"], o["macro_analysis"]]  # exactly what the underwriter saw
-        grounding, ungrounded = m.numeric_grounding(o["memo"], o["financial_metrics"], upstream[1:])
+        upstream = [metrics_json, o["risk_analysis"], o["macro_analysis"]]
+        seen = [*upstream, key_ratios(o["financial_metrics"])]  # exactly what the underwriter saw
+        grounding, ungrounded = m.numeric_grounding(o["memo"], o["financial_metrics"], seen[1:])
         accuracy, wrong = m.metric_accuracy(o["financial_metrics"], reference_outputs["metrics"])
         results = [
             {"key": "numeric_grounding", "score": grounding, "comment": f"ungrounded: {ungrounded}"},
@@ -185,14 +202,14 @@ def memo_suite(tickers, states, repeats, use_judge):
             j, task = judge(), f"Write a credit underwriting memo for {inputs['ticker']}."
             results += await llm_results(
                 memo_faithfulness=j["faithfulness"].ascore(user_input=task, response=o["memo"],
-                                                           retrieved_contexts=upstream),
+                                                           retrieved_contexts=seen),
                 risk_faithfulness=j["faithfulness"].ascore(user_input=task, response=o["risk_analysis"],
                                                            retrieved_contexts=[metrics_json]),
                 macro_faithfulness=j["faithfulness"].ascore(user_input=task, response=o["macro_analysis"],
                                                             retrieved_contexts=o["evidence"]),
                 verdict_justified=j["verdict_justified"].ascore(llm=j["llm"], response=o["memo"]),
                 gaps_acknowledged=j["gaps_acknowledged"].ascore(llm=j["llm"], response=o["memo"],
-                                                                inputs="\n\n".join(upstream)),
+                                                                inputs="\n\n".join(seen)),
             )
         return {"results": results}
 
@@ -211,8 +228,10 @@ def chat_suite(tickers, states, use_judge):
         req = ChatRequest(ticker=inputs["ticker"], tenant_id=s["tenant_id"], user_query=inputs["question"],
                           chat_history=[], memo_text=s["final_memo"], financial_metrics=s["financial_metrics"],
                           competitors=s.get("competitors") or [])
+        run = telemetry.start_run()
         answer, contexts = await asyncio.to_thread(answer_question, req)
-        return {"answer": answer, "contexts": contexts}
+        # models: a rate-limited answer silently comes from a fallback model, so record who wrote it
+        return {"answer": answer, "contexts": contexts, "models": [c["model"] for c in telemetry.summary(run)["llm"]]}
 
     async def evaluator(inputs, outputs, reference_outputs):
         if inputs["type"] == "off_topic":  # deterministic: the guardrail must give its fixed refusal
@@ -220,13 +239,17 @@ def chat_suite(tickers, states, use_judge):
                                  "score": float(outputs["answer"].strip() == refusal(inputs["ticker"]))}]}
         if not use_judge:
             return {"results": []}
+        if not outputs["answer"].strip():  # the user saw nothing: that's a failure, not a row to skip
+            keys = ["refusal"] if inputs["type"] == "unanswerable" else ["faithfulness", "answer_relevancy", "answer_correct"]
+            return {"results": [{"key": k, "score": 0.0, "comment": "empty answer"} for k in keys]}
         j, q, a = judge(), inputs["question"], outputs["answer"]
         if inputs["type"] == "unanswerable":
             return {"results": await llm_results(refusal=j["refusal"].ascore(llm=j["llm"], user_input=q, response=a))}
         return {"results": await llm_results(
             faithfulness=j["faithfulness"].ascore(user_input=q, response=a, retrieved_contexts=outputs["contexts"]),
             answer_relevancy=j["answer_relevancy"].ascore(user_input=q, response=a),
-            factual_correctness=j["factual_correctness"].ascore(response=a, reference=reference_outputs["reference"]),
+            answer_correct=j["answer_correct"].ascore(llm=j["llm"], user_input=q, response=a,
+                                                      reference=reference_outputs["reference"]),
         )}
 
     return _qa_examples(tickers), target, evaluator, 1
@@ -259,7 +282,13 @@ def retrieval_suite(tickers, use_judge):
 
 # --- running + reporting ---
 
-async def run(suite, examples, target, evaluator, concurrency, upload) -> list[dict]:
+def _finished(row, ex) -> bool:
+    """A saved row --resume can keep: same question and reference, fully scored, answered by the default model."""
+    return (row.get("example") == ex and bool(row["scores"]) and None not in row["scores"].values()
+            and set((row.get("outputs") or {}).get("models", [])) <= {settings.default_model})
+
+
+async def run(suite, examples, target, evaluator, concurrency, upload, resume=False) -> list[dict]:
     if upload:
         from langsmith import Client, aevaluate
         client = Client()
@@ -272,24 +301,36 @@ async def run(suite, examples, target, evaluator, concurrency, upload) -> list[d
                               experiment_prefix=f"{suite}-{settings.default_model.split('/')[-1]}")
         return [{"id": r["example"].inputs.get("id", r["example"].inputs["ticker"]),
                  "scores": {e.key: e.score for e in r["evaluation_results"]["results"]},
-                 "comments": {e.key: e.comment for e in r["evaluation_results"]["results"] if e.comment}}
+                 "comments": {e.key: e.comment for e in r["evaluation_results"]["results"] if e.comment},
+                 "outputs": r["run"].outputs}
                 async for r in res]
 
+    path = CACHE / f"report-{suite}.json"
+    saved = {r["id"]: r for r in json.loads(path.read_text(encoding="utf-8"))} if resume and path.exists() else {}
     sem = asyncio.Semaphore(concurrency)
 
     async def one(ex):
         row_id = ex["inputs"].get("id", ex["inputs"]["ticker"])
+        if row_id in saved and _finished(saved[row_id], ex):
+            return saved[row_id]
         async with sem:
             try:
                 out = await target(ex["inputs"])
                 res = (await evaluator(ex["inputs"], out, ex["outputs"]))["results"]
             except Exception as e:
                 print(f"  {row_id}: failed: {e!r}")
-                return {"id": row_id, "scores": {}, "comments": {"error": repr(e)}}
-        return {"id": row_id, "scores": {r["key"]: r["score"] for r in res},
-                "comments": {r["key"]: r["comment"] for r in res if r.get("comment")}}
+                return saved.setdefault(row_id, {"id": row_id, "scores": {}, "comments": {"error": repr(e)}})
+        saved[row_id] = {"id": row_id, "example": ex, "scores": {r["key"]: r["score"] for r in res},
+                "comments": {r["key"]: r["comment"] for r in res if r.get("comment")}, "outputs": out}
+        _save(suite, list(saved.values()))
+        return saved[row_id]
 
     return await asyncio.gather(*map(one, examples))
+
+
+def _save(suite, rows):
+    CACHE.mkdir(parents=True, exist_ok=True)
+    (CACHE / f"report-{suite}.json").write_text(json.dumps(rows, indent=1, default=str), encoding="utf-8")
 
 
 def report(suite, rows):
@@ -302,8 +343,7 @@ def report(suite, rows):
     for v, rid, k in worst:
         note = next(r for r in rows if r["id"] == rid)["comments"].get(k, "")
         print(f"  low: {rid:<10} {k:<20} {v:.2f}  {str(note)[:120]}")
-    CACHE.mkdir(parents=True, exist_ok=True)
-    (CACHE / f"report-{suite}.json").write_text(json.dumps(rows, indent=1, default=str), encoding="utf-8")
+    _save(suite, rows)
 
 
 def main():
@@ -314,7 +354,10 @@ def main():
     p.add_argument("--fresh", action="store_true", help="re-run the pipeline instead of using evals/.cache")
     p.add_argument("--no-judge", action="store_true", help="deterministic metrics only (no judge LLM calls)")
     p.add_argument("--no-upload", action="store_true", help="don't log to LangSmith")
+    p.add_argument("--resume", action="store_true", help="keep finished rows of the last local report")
     a = p.parse_args()
+    if a.resume and not a.no_upload:
+        p.error("--resume works on the local report: add --no-upload")
 
     tickers = [t.strip().upper() for t in a.tickers.split(",")]
     unknown = [t for t in tickers if t not in GOLDEN]
@@ -331,7 +374,7 @@ def main():
         spec = (memo_suite(tickers, states, a.repeats, judge_on) if suite == "memo"
                 else chat_suite(tickers, states, judge_on) if suite == "chat"
                 else retrieval_suite(tickers, judge_on))
-        report(suite, asyncio.run(run(suite, *spec, upload)))
+        report(suite, asyncio.run(run(suite, *spec, upload, a.resume)))
 
 
 if __name__ == "__main__":

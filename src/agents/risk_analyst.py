@@ -318,8 +318,23 @@ def _xbrl_metrics(cik: int) -> dict:
                 series = s
         val = series[-1]["val"] if series else None
         out[label] = {"value": _fmt(val), "source": source, "history": series}
+    _fill_liabilities(out, fetched[("StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest", False)])
     out["EBITDA"] = ebitda
     return out
+
+
+def _fill_liabilities(out: dict, total_equity: list):
+    """Many filers (KO, INTC, NKE, AAL) never tag total liabilities: derive the missing years as assets - total equity.
+    Total equity includes minority interests when the filer has them, else it's the stockholders' equity."""
+    liab = out["Total Liabilities"]
+    tagged = {p["end"]: p for p in liab["history"]}
+    equity = {p["end"]: p["val"] for p in out["Stockholders Equity"]["history"] + total_equity}  # total equity wins
+    series = [tagged.get(p["end"]) or {**p, "val": p["val"] - equity[p["end"]]}
+              for p in out["Total Assets"]["history"] if p["end"] in tagged or p["end"] in equity]
+    if not series or series[-1]["end"] in tagged:
+        return
+    out["Total Liabilities"] = {"value": _fmt(series[-1]["val"]), "history": series,
+                                "source": liab["source"] + " (derived: assets - total equity)"}
 
 
 def prompt_metrics(metrics: dict) -> str:

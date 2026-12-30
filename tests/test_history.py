@@ -59,3 +59,23 @@ def test_metrics_prefer_freshest_tag():
         ra._fetch_concept = real
     assert m["Revenue"]["history"][-1]["fy"] == "2026"
     assert m["Revenue"]["value"] == "$90"
+
+
+def test_missing_liabilities_are_derived_from_total_equity():
+    pts = lambda vals: [{"fy": str(y), "end": f"{y}-12-31", "val": v} for y, v in vals]
+    series = {
+        "Assets": pts([(2023, 90), (2024, 100), (2025, 110)]),
+        "Liabilities": pts([(2023, 61)]),  # tagged once, then dropped: the old value must not pass as the latest
+        "StockholdersEquity": pts([(2023, 30), (2024, 32), (2025, 35)]),
+        "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest": pts([(2025, 38)]),  # KO: has minorities
+    }
+    real, ra._fetch_concept = ra._fetch_concept, lambda cik, tag, is_flow: series.get(tag, [])
+    try:
+        liab = ra._xbrl_metrics(1)["Total Liabilities"]
+        series["Liabilities"] = pts([(2025, 70)])  # a current tag always wins, untouched
+        tagged = ra._xbrl_metrics(1)["Total Liabilities"]
+    finally:
+        ra._fetch_concept = real
+    assert [p["val"] for p in liab["history"]] == [61, 68, 72]
+    assert liab["value"] == "$72" and "derived" in liab["source"]
+    assert tagged["value"] == "$70" and "derived" not in tagged["source"]
