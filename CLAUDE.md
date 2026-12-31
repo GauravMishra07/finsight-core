@@ -22,7 +22,7 @@ npm run build                          # must succeed: produces out/
 
 ## Pipeline (`src/agents/graph.py`)
 Three LangGraph supersteps, (extractor + filing search ∥ news) → (risk_analyst ∥ macro_reviewer) → underwriter, then a bounded verify loop: underwriter → critic → (underwriter | END). `news` needs only the ticker, so it overlaps the cold ingest. A node starts only when the whole previous step finishes: don't add a node to one branch (the other waits), and keep the underwriter's incoming edge a join (`add_edge([...], ...)`); two plain edges from different steps run it twice. State: `src/agents/state.py` (`AgentState`; `errors` append-only via `operator.add`).
-- **extractor**: latest 10-K via `src/mcp/tools/edgar_client.py` (don't bring back edgartools: ~100 MB), Pinecone namespace `{TICKER}__{accession}`. Chunk 0 is the cache-hit marker and is written **last**: keep the reversed batch order.
+- **extractor**: latest 10-K via `src/mcp/tools/edgar_client.py` (don't bring back edgartools: ~100 MB), Pinecone namespace `{TICKER}__{accession}__{INDEX_VERSION}` (`filing_namespace`; bump the version when text extraction or chunking changes, or indexed filings stay on the old text). Chunk 0 is the cache-hit marker and is written **last**: keep the reversed batch order.
 - **risk_analyst**: XBRL → `financial_metrics`. Parallel fetches use `telemetry.pmap`, never a bare ThreadPoolExecutor; every sec.gov request goes through `_get` (`SEC_GAP`, SEC's 10 req/s).
 - **macro_reviewer**: company overview, macro, `competitors` (first `MAX_PEERS` get metrics), projects.
 - **underwriter**: keep the `## Final Underwriting Recommendation` heading; the frontend parses the verdict from it.
@@ -42,7 +42,7 @@ Three LangGraph supersteps, (extractor + filing search ∥ news) → (risk_analy
 
 ## Free-tier memory rules (backend OOM is the main production risk)
 - No local ML models or torch: embeddings use Pinecone's hosted inference.
-- Filing text is capped at `MAX_CHARS` (480k) and embedded in batches of 96 (Pinecone's per-request max), 3 in flight via `pmap` (2 was slower on Render), batch 0 last, then `gc.collect()`. Don't load whole filings into lists of objects.
+- Filing text is capped at `MAX_CHARS` (1.2M: fits the longest 10-Ks seen, big banks and utilities; `_strip_html` keeps one line per paragraph/table row for the chunker) and embedded in batches of 96 (Pinecone's per-request max), 3 in flight via `pmap` (2 was slower on Render), batch 0 last, then `gc.collect()`. Don't load whole filings into lists of objects.
 - One uvicorn worker (each extra one duplicates memory). Don't return large blobs from the API.
 - Frontend: cache reports in localStorage (last 5, `lib/store.ts`), dedupe in-flight analyze calls (`lib/api.ts`), never auto-trigger a re-run.
 

@@ -14,7 +14,12 @@ logger = setup_logger(__name__)
 
 BATCH_SIZE = 96  # chunks per embed + upsert call; 96 is Pinecone's max inputs per multilingual-e5-large request
 INGEST_WORKERS = 3  # batches in flight; on Render 2 was slower (38.8 s vs 32.6 s for J): Pinecone latency, not CPU, is the limit
-BATCH_TRIES = 3  # a transient Pinecone error (e.g. a 429) shouldn't fail the whole memo
+BATCH_TRIES = 5  # waits 5+10+20+40 s: a very long filing passes Pinecone's 250k embedding tokens/minute (429)
+INDEX_VERSION = "v3"  # bump when the extracted text or chunking changes, so indexed filings are rebuilt
+
+
+def filing_namespace(ticker: str, accession: str) -> str:
+    return f"{ticker.upper()}__{accession}__{INDEX_VERSION}"
 
 
 def extractor_node(state: AgentState) -> dict:
@@ -35,7 +40,7 @@ def extractor_node(state: AgentState) -> dict:
         return {"errors": [msg], "filing_chunks_indexed": False}
 
     accession = filing.accession_no
-    namespace = f"{ticker.upper()}__{accession}"
+    namespace = filing_namespace(ticker, accession)
     document_id = f"{ticker.upper()}_{accession}"
 
     # 2. Cache hit: this exact filing is already embedded
@@ -70,7 +75,7 @@ def extractor_node(state: AgentState) -> dict:
                     if attempt == BATCH_TRIES - 1:
                         raise
                     logger.warning(f"[Extractor Agent] Batch at chunk {start} failed (try {attempt + 1}); retrying")
-                    time.sleep(2 ** attempt)
+                    time.sleep(5 * 2 ** attempt)
 
         # Batch 0 only after every other batch is in, so chunk_0 is written LAST (the cache check relies on this)
         starts = list(range(0, total, BATCH_SIZE))

@@ -159,12 +159,16 @@ def macro_reviewer_node(state: AgentState) -> dict:
     (a single object, not an array) with four keys:
 
     - "company_overview": 2-3 plain sentences on what the company does, its main segments or products, and where it sells. No opinions or figures.
-    - "macro_analysis": A 2-paragraph summary of industry headwinds, regulatory risks, and current market sentiment based on the latest news.
+    - "macro_analysis": Up to 2 paragraphs on the industry headwinds, regulatory risks and market sentiment that the sources describe.
     - "competitors": An array of up to 6 competitor objects, most threatening first, each with:
       "name" (company name), "ticker" (its US stock ticker, or null if private or non-US listed),
       "threat" ("High", "Medium" or "Low"), "overlap" (the segment or product where they compete, a few words),
       "note" (one sentence on why they matter to this company's credit profile).
     - "projects": A detailed bulleted list of upcoming projects, R&D focus areas, and new product pipelines. Incorporate recent developments from the live news where available.
+
+    GROUNDING (company_overview, macro_analysis and projects): every statement must be stated in the excerpts or news below.
+    Do not add general industry knowledge, causes, analyst views or sentiment they don't state; a headline supports only
+    what it literally says. Leave out any topic they don't cover, even if that makes a section short.
 
     If the live news says no results were found, rely on the SEC excerpts only and do not invent current events.
 

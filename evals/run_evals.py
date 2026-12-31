@@ -29,6 +29,7 @@ from api import ChatRequest, answer_question, initial_state, refusal
 from config import telemetry
 from config.settings import settings
 from evals import metrics as m
+from src.agents.extractor import filing_namespace
 from src.agents.graph import finsight_graph
 from src.agents.grounding import key_ratios
 from src.agents.underwriter import underwriter_node
@@ -161,9 +162,9 @@ def pipeline_state(ticker: str, fresh: bool) -> dict:
             sys.exit(f"Pipeline failed for {ticker}: {state.get('errors')}")
         CACHE.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(state, default=str), encoding="utf-8")
-    if state["tenant_id"] != f"{ticker}__{GOLDEN[ticker]['accession']}":
+    if state["tenant_id"] != filing_namespace(ticker, GOLDEN[ticker]["accession"]):
         print(f"WARNING: {ticker} pipeline used {state['tenant_id']}, but golden.json was written against "
-              f"{GOLDEN[ticker]['accession']}. A newer 10-K exists; references may be stale.")
+              f"{GOLDEN[ticker]['accession']}. A newer 10-K or index version exists: re-run with --fresh, and check the references.")
     return state
 
 
@@ -252,14 +253,14 @@ def chat_suite(tickers, states, use_judge):
                                                       reference=reference_outputs["reference"]),
         )}
 
-    return _qa_examples(tickers), target, evaluator, 1
+    return _qa_examples(tickers, skip=("retrieval",)), target, evaluator, 1  # retrieval: search-only questions
 
 
 def retrieval_suite(tickers, use_judge):
     async def target(inputs):
         g = GOLDEN[inputs["ticker"]]
         emb = await asyncio.to_thread(embedder.embed_query, inputs["question"])
-        hits = await asyncio.to_thread(vector_store.search, tenant_id=f"{g['ticker']}__{g['accession']}",
+        hits = await asyncio.to_thread(vector_store.search, tenant_id=filing_namespace(g["ticker"], g["accession"]),
                                        query_embedding=emb, top_k=max(KS), query=inputs["question"])
         return {"chunks": [h["metadata"]["text"] for h in hits]}
 

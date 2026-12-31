@@ -60,7 +60,7 @@ class ChatTurn(BaseModel):
 
 class ChatRequest(BaseModel):
     ticker: str = Field(min_length=1, max_length=80, pattern=TICKER)
-    tenant_id: str = Field(max_length=120, pattern=r"^[A-Z0-9 .&'\-]+__[0-9\-]{20}$")  # {TICKER}__{accession}
+    tenant_id: str = Field(max_length=120, pattern=r"^[A-Z0-9 .&'\-]+__[0-9\-]{20}(__v\d+)?$")  # extractor.filing_namespace; older saved reports have no suffix
     user_query: str = Field(min_length=1, max_length=1000)
     chat_history: List[ChatTurn] = Field(default=[], max_length=6)
     memo_text: str = Field(default="", max_length=60_000)  # only the first 3000 chars are used
@@ -291,7 +291,8 @@ def _answer(request: ChatRequest) -> tuple[str, list[str]]:
     metrics_text = prompt_metrics(request.financial_metrics)
     peers = peers_text(request)
     peer_block = (f"\n        Peers named in this report (audited SEC XBRL figures; threat = competitive threat to "
-                  f"{request.ticker}; peers without metrics have no SEC data):\n        {peers}\n") if peers else ""
+                  f"{request.ticker}; peers without metrics have no SEC data; companies' fiscal "
+                  f"years differ, so label each figure with its own FY):\n        {peers}\n") if peers else ""
     system_prompt = f"""
         You are FinSight Copilot, an expert AI financial analyst for {request.ticker}.
 

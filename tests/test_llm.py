@@ -1,4 +1,6 @@
 # tests/test_llm.py — offline: config.llm.chat retries and falls back with a stubbed Groq client.
+from types import SimpleNamespace as NS
+
 import httpx
 from groq import APIStatusError, BadRequestError, RateLimitError
 
@@ -31,6 +33,15 @@ def run(outcomes):
         return llm.chat(messages=[]), calls
     except Exception as e:
         return e, calls
+
+
+def test_leaked_think_tag_is_stripped():
+    # Real qwen refusals: the answer twice, with a stray closing tag between.
+    reply = lambda text: NS(choices=[NS(message=NS(content=text))])
+    for text in ("No.\n</think>\n\nNo.", "<think>hm</think>No.", "No.\n</think>", "No."):
+        res, _ = run([reply(text)])
+        assert res.choices[0].message.content == "No.", text
+    assert run([reply(None)])[0].choices[0].message.content is None  # tool-call replies have no content
 
 
 def test_json_failure_retries_same_model():

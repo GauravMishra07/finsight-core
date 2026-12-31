@@ -41,7 +41,7 @@ def _run(fail_once_at=None):
 
 def test_every_chunk_indexed_once_and_chunk0_last():
     out, upserts = _run()
-    assert out["filing_chunks_indexed"] and out["tenant_id"] == "TEST__0000-26-1"
+    assert out["filing_chunks_indexed"] and out["tenant_id"] == f"TEST__0000-26-1__{ex.INDEX_VERSION}"
     assert sorted(upserts) == [(s, min(ex.BATCH_SIZE, 500 - s)) for s in range(0, 500, ex.BATCH_SIZE)]
     assert upserts[-1][0] == 0  # the cache check treats chunk_0 as "fully indexed"
 

@@ -346,7 +346,7 @@ def prompt_metrics(metrics: dict) -> str:
         hist = m.get("history")
         if hist and isinstance(hist, list):
             try:
-                return {"value": m.get("value"), "history": {p["fy"]: p["val"] for p in hist}}
+                return {"value": f"{m.get('value')} (FY{hist[-1]['fy']})", "history": {p["fy"]: p["val"] for p in hist}}
             except (TypeError, KeyError):
                 pass
         return {k: v for k, v in m.items() if k != "history"}  # Market Cap / scraped: source holds shares, price, date

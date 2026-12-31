@@ -49,6 +49,15 @@ def _record(response, model: str, ms: float, attempts: int, wait_ms: float):
         })
 
 
+def _strip_think(response):
+    """Qwen sometimes leaks '</think>' despite reasoning_format=hidden, with its answer repeated on both sides."""
+    for c in getattr(response, "choices", None) or []:
+        if "</think>" in (c.message.content or ""):
+            before, _, after = c.message.content.rpartition("</think>")
+            c.message.content = after.strip() or before.replace("<think>", "").strip()
+    return response
+
+
 @traceable(run_type="llm", name="groq_chat")  # no-op unless LANGSMITH_TRACING=true
 def chat(**kwargs):
     """client.chat.completions.create with silent model fallback on rate limits.
@@ -67,7 +76,7 @@ def chat(**kwargs):
                 try:
                     response = client.chat.completions.create(model=model, **kwargs, **extra)
                     _record(response, model, (time.perf_counter() - t) * 1000, attempts, wait_ms)
-                    return response
+                    return _strip_think(response)
                 except RateLimitError as e:
                     waits.append(_retry_after(e))
                     last_err = e
