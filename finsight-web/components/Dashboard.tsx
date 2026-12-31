@@ -4,10 +4,13 @@ import {
   Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
   type TooltipProps,
 } from "recharts";
+import { useContext } from "react";
+import { CiteContext } from "./Cite";
 import { byYear, cagr, fmtRatio, latest, pct, ratios, trend, usd, yoy, type Metrics, type Ratio } from "@/lib/finance";
 
 const LABELS = ["Revenue", "Net Income", "EBITDA", "Total Assets", "Total Liabilities", "Stockholders Equity"];
-const TILES = ["Revenue", "Net Income", "EBITDA", "EBITDA Margin", "Total Assets", "Total Liabilities", "Stockholders Equity", "Market Cap"];
+const TILES = ["Revenue", "Net Income", "EBITDA", "EBITDA Margin", "Total Assets", "Total Liabilities", "Stockholders Equity", "Market Cap",
+  "Cash", "Total Debt", "Operating Cash Flow", "Free Cash Flow"];
 const pctFmt = (n: number) => pct(n);
 const xFmt = (n: number) => `${n.toFixed(2)}x`;
 export const axis = { tick: { fill: "var(--muted)", fontSize: 12 }, tickLine: false, axisLine: { stroke: "var(--axis)" } } as const;
@@ -102,6 +105,7 @@ function MarginTile({ t }: { t: Trend[] }) {
 }
 
 function KpiTiles({ m, t }: { m: Metrics; t: Trend[] }) {
+  const { filing } = useContext(CiteContext);
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
       {TILES.filter((label) => m[label] || label === "EBITDA Margin").map((label) => {
@@ -110,7 +114,12 @@ function KpiTiles({ m, t }: { m: Metrics; t: Trend[] }) {
         const d = yoy(h);
         return (
           <div key={label} className="rounded-lg border border-line bg-surface p-4" title={m[label]?.source}>
-            <div className="text-xs text-muted">{label}</div>
+            <div className="flex justify-between gap-2 text-xs text-muted">
+              {label}
+              {filing && h.length > 0 && (
+                <a href={filing.viewer} target="_blank" rel="noreferrer" className="hover:text-accent hover:underline" aria-label={`${label}: open the filing's tagged statements on sec.gov`}>SEC ↗</a>
+              )}
+            </div>
             <div className="mt-1 text-2xl font-semibold tracking-tight">{usd(latest(m[label]))}</div>
             <div className="mt-1 flex items-center gap-1 text-xs text-ink-2">
               {d === null ? (
@@ -155,7 +164,7 @@ function RatioPanel({ items }: { items: Ratio[] }) {
     <section className="rounded-lg border border-line bg-surface p-4">
       <h3 className="font-semibold">Credit ratios</h3>
       <p className="text-xs text-muted">Latest fiscal year · generic bands, not sector-adjusted</p>
-      <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
         {items.map((r) => {
           const L = r.level ? LEVEL[r.level] : null;
           return (
@@ -184,7 +193,7 @@ const DERIVED: [string, keyof Trend, (n: number) => string][] = [
   ["EBITDA margin", "ebitdaMargin", pctFmt],
   ["Return on equity", "roe", pctFmt],
   ["Return on assets", "roa", pctFmt],
-  ["Debt / Equity", "de", xFmt],
+  ["Liabilities / Equity", "de", xFmt],
   ["Equity ratio", "eqr", pctFmt],
 ];
 
@@ -242,7 +251,7 @@ export default function Dashboard({ metrics }: { metrics: Metrics }) {
   const returns: Row[] = t
     .filter((r) => r.roe !== null || r.roa !== null)
     .map((r) => ({ fy: r.fy, ...(r.roe !== null && { ROE: r.roe }), ...(r.roa !== null && { ROA: r.roa }) }));
-  const lev = t.filter((r) => r.de !== null).map((r) => ({ fy: r.fy, "Debt / Equity": r.de as number }));
+  const lev = t.filter((r) => r.de !== null).map((r) => ({ fy: r.fy, "Liabilities / Equity": r.de as number }));
   const negReturn = t.some((r) => (r.roe ?? 0) < 0 || (r.roa ?? 0) < 0);
 
   return (
@@ -321,14 +330,14 @@ export default function Dashboard({ metrics }: { metrics: Metrics }) {
           </ResponsiveContainer>
         </Card>
 
-        <Card title="Leverage" sub="Total liabilities ÷ stockholders' equity (lower is safer)" rows={lev.length >= 2 ? lev : []} cols={["Debt / Equity"]} fmt={xFmt}>
+        <Card title="Leverage" sub="Total liabilities ÷ stockholders' equity (lower is safer)" rows={lev.length >= 2 ? lev : []} cols={["Liabilities / Equity"]} fmt={xFmt}>
           <ResponsiveContainer>
             <LineChart data={lev} margin={{ left: 4, right: 12, top: 8 }}>
               <CartesianGrid vertical={false} stroke="var(--line)" />
               <XAxis dataKey="fy" {...axis} />
               <YAxis {...axis} width={52} tickFormatter={(n) => `${n}x`} domain={[0, "auto"]} />
               <Tooltip content={<Tip fmt={xFmt} />} cursor={{ stroke: "var(--axis)" }} />
-              <Line dataKey="Debt / Equity" stroke="var(--s1)" strokeWidth={2} dot={{ r: 4, fill: "var(--s1)", stroke: "var(--surface)", strokeWidth: 2 }} />
+              <Line dataKey="Liabilities / Equity" stroke="var(--s1)" strokeWidth={2} dot={{ r: 4, fill: "var(--s1)", stroke: "var(--surface)", strokeWidth: 2 }} />
             </LineChart>
           </ResponsiveContainer>
         </Card>

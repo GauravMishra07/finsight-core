@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from typing import List, Dict, Any, Literal
+from urllib.parse import quote
 import json
 import re
 import sys
@@ -19,6 +20,7 @@ except ImportError:
 sys.path.append(os.path.abspath(os.path.dirname(__file__)))
 
 from src.agents.graph import finsight_graph
+from src.agents.citations import check_markers, cite_figures, label, strip_markers
 from src.agents.risk_analyst import prompt_metrics
 from src.agents import copilot
 from src.rag.embedder import embedder
@@ -60,7 +62,7 @@ class ChatTurn(BaseModel):
 
 class ChatRequest(BaseModel):
     ticker: str = Field(min_length=1, max_length=80, pattern=TICKER)
-    tenant_id: str = Field(max_length=120, pattern=r"^[A-Z0-9 .&'\-]+__[0-9\-]{20}$")  # {TICKER}__{accession}
+    tenant_id: str = Field(max_length=120, pattern=r"^[A-Z0-9 .&'\-]+__[0-9\-]{20}(__v\d+)?$")  # extractor.filing_namespace; older saved reports have no suffix
     user_query: str = Field(min_length=1, max_length=1000)
     chat_history: List[ChatTurn] = Field(default=[], max_length=6)
     memo_text: str = Field(default="", max_length=60_000)  # only the first 3000 chars are used
@@ -218,6 +220,8 @@ def _analyze(request: AnalyzeRequest, events: queue.Queue | None = None) -> dict
             final_state.pop("evidence", None)  # eval-only context, ~20 KB
             final_state.pop("filing_context", None)  # macro inputs, already inside evidence
             final_state.pop("news", None)
+            final_state.pop("news_items", None)
+            final_state.pop("passages", None)  # full passages; `sources` keeps a short quote of the cited ones
             final_state.pop("best_draft", None)  # the critic's working copy of the memo
             if key and not final_state.get("errors"):  # never cache a degraded report; a retry may fix it
                 _report_cache.set(key, final_state)
@@ -229,13 +233,13 @@ def _analyze(request: AnalyzeRequest, events: queue.Queue | None = None) -> dict
         logger.exception("Analyze pipeline failed")
         raise HTTPException(status_code=500, detail="Internal error while analysing. Please try again.")
 
-def answer_question(request: ChatRequest) -> tuple[str, list[str]]:
-    """(answer, contexts the model saw). Shared by the chat endpoint and evals/run_evals.py."""
+def answer_question(request: ChatRequest) -> tuple[str, list[str], dict]:
+    """(answer, contexts the model saw, sources it cites by marker id). Shared by the chat endpoint and evals/run_evals.py."""
     with telemetry.request_trace("chat", request.ticker, question=request.user_query, tenant_id=request.tenant_id,
                                  history_turns=len(request.chat_history)) as rt:
-        answer, contexts = _answer(request)
+        answer, contexts, sources = _answer(request)
         rt.end(outputs={"answer": answer})
-        return answer, contexts
+        return answer, contexts, sources
 
 
 def refusal(ticker: str) -> str:
@@ -252,9 +256,20 @@ def _peers(request: ChatRequest) -> list[dict]:
 
 
 def _peers_json(peers: list[dict]) -> str:
-    return json.dumps([{"name": c["name"], "ticker": c.get("ticker"), "threat": c.get("threat"),
+    return json.dumps([{"marker": f"[P{i}]", "name": c["name"], "ticker": c.get("ticker"), "threat": c.get("threat"),
                         "overlap": c.get("overlap"), "metrics": json.loads(prompt_metrics(c.get("metrics") or {}))}
-                       for c in peers], separators=(",", ":"), default=str)
+                       for i, c in enumerate(peers, 1)], separators=(",", ":"), default=str)
+
+
+def _peer_sources(peers: list[dict]) -> dict[str, dict]:
+    out = {}
+    for i, c in enumerate(peers, 1):
+        if c.get("metrics") and c.get("ticker"):
+            latest = "; ".join(f"{k} {m['value']} (FY{m['history'][-1]['fy']})" for k, m in c["metrics"].items()
+                               if isinstance(m, dict) and m.get("history") and k in ("Revenue", "Net Income", "EBITDA"))
+            out[f"P{i}"] = {"title": f"{c['name']} ({c['ticker']})", "text": latest, "url":
+                            f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={quote(str(c['ticker']))}&type=10-K"}
+    return out
 
 
 def peers_text(request: ChatRequest) -> str:
@@ -275,7 +290,7 @@ def peers_text(request: ChatRequest) -> str:
     return _peers_json(peers)
 
 
-def _answer(request: ChatRequest) -> tuple[str, list[str]]:
+def _answer(request: ChatRequest) -> tuple[str, list[str], dict]:
     # 1. Search Pinecone
     query_emb = embedder.embed_query(request.user_query)
     matches = vector_store.search(
@@ -285,13 +300,15 @@ def _answer(request: ChatRequest) -> tuple[str, list[str]]:
         query=request.user_query,
     )
     chunks = [m["metadata"]["text"] for m in matches]
-    retrieved_context = "\n...\n".join(chunks)
+    retrieved_context = label(chunks, "F")
+    memo = strip_markers(request.memo_text)[:3000]  # its markers number other passages
 
     # 2. Build Prompt. Per-question context goes last: the rest is fixed per report, so Groq can cache that prefix.
     metrics_text = prompt_metrics(request.financial_metrics)
     peers = peers_text(request)
     peer_block = (f"\n        Peers named in this report (audited SEC XBRL figures; threat = competitive threat to "
-                  f"{request.ticker}; peers without metrics have no SEC data):\n        {peers}\n") if peers else ""
+                  f"{request.ticker}; peers without metrics have no SEC data; companies' fiscal "
+                  f"years differ, so label each figure with its own FY):\n        {peers}\n") if peers else ""
     system_prompt = f"""
         You are FinSight Copilot, an expert AI financial analyst for {request.ticker}.
 
@@ -313,6 +330,10 @@ def _answer(request: ChatRequest) -> tuple[str, list[str]]:
         - calculate: use it for every ratio, margin, growth rate or difference; never do arithmetic in your head.
         - get_peers (when offered): competitors' threat levels and audited metrics.
 
+        CITATIONS: when a statement comes from a filing excerpt or a search_filing result, put that excerpt's marker right
+        after it, copied exactly, e.g. "The company has 9,000 employees [F2]." Only cite an excerpt that states it, and only
+        markers you can see. After a peer's figure put that peer's marker, e.g. [P1]. Put no marker on the audited XBRL figures (added later) or on the refusal sentence.
+
         FORMAT (answers are read in a narrow side panel):
         Lead with a one or two sentence answer. Then use short bullets or short paragraphs with **bold** key figures.
         Use a Markdown table only for genuinely tabular numbers, with at most 4 columns and compact values ($24.9B, 18.2%).
@@ -323,7 +344,7 @@ def _answer(request: ChatRequest) -> tuple[str, list[str]]:
         {metrics_text}
 
         Memo Summary (Includes Real-Time DuckDuckGo News):
-        {request.memo_text[:3000]}
+        {memo}
         {peer_block}
         Context from SEC 10-K Vector Search:
         {retrieved_context}
@@ -331,16 +352,23 @@ def _answer(request: ChatRequest) -> tuple[str, list[str]]:
 
     messages_for_llm = [{"role": "system", "content": system_prompt}]
     for msg in request.chat_history[-6:]:
-        messages_for_llm.append(msg.model_dump())
+        messages_for_llm.append({**msg.model_dump(), "content": strip_markers(msg.content)})
 
     messages_for_llm.append({"role": "user", "content": request.user_query})
 
     # 3. Agent loop: answers directly, or calls tools (search again, calculate, peers) first
     all_peers = _peers(request)
+    passages = list(chunks)  # searches add theirs, so the numbering goes on
     answer, tool_results = copilot.answer(messages_for_llm, request.tenant_id,
-                                          "" if peers or not all_peers else _peers_json(all_peers))
-    contexts = chunks + [metrics_text, request.memo_text[:3000]] + ([peers] if peers else []) + tool_results
-    return answer, contexts
+                                          "" if peers or not all_peers else _peers_json(all_peers), passages)
+    contexts = chunks + [metrics_text, memo] + ([peers] if peers else []) + tool_results
+    if strip_markers(answer).strip() == refusal(request.ticker):
+        return refusal(request.ticker), contexts, {}
+    answer, sources = check_markers(answer, {**_peer_sources(all_peers), **{
+        f"F{i}": {"title": "10-K passage", "text": p} for i, p in enumerate(passages, 1)}})
+    # With peers in play a percentage could match this company's ratios by chance, so only dollar figures are cited.
+    answer, figures = cite_figures(answer, request.financial_metrics, dollars_only=bool(all_peers) and bool(peers))
+    return answer, contexts, {**sources, **figures}
 
 
 @app.post("/api/v1/chat")
@@ -351,13 +379,14 @@ def chat_assistant(request: ChatRequest, user: dict = Depends(current_user)):
     run = telemetry.start_run()
     key = None if request.chat_history else (request.tenant_id, " ".join(request.user_query.lower().split()))
     try:
-        answer = key and _answer_cache.get(key)
-        endpoint = "chat_cached" if answer else "chat"
-        if not answer:
-            answer, _ = answer_question(request)
+        hit = key and _answer_cache.get(key)
+        endpoint = "chat_cached" if hit else "chat"
+        if not hit:
+            answer, _, sources = answer_question(request)
+            hit = {"answer": answer, "sources": sources}
             if key:
-                _answer_cache.set(key, answer)
-        return {"answer": answer, "telemetry": _log_telemetry(endpoint, request.ticker, run)}
+                _answer_cache.set(key, hit)
+        return {**hit, "telemetry": _log_telemetry(endpoint, request.ticker, run)}
     except Exception:
         logger.exception("Chat failed")
         raise HTTPException(status_code=500, detail="The copilot could not answer. Please try again.")

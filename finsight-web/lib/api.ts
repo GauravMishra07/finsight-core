@@ -1,11 +1,12 @@
-import type { Metrics, Report } from "./finance";
+import { stripMarkers } from "./citations";
+import type { Metrics, Report, Sources } from "./finance";
 import { parseSSE } from "./sse";
 import { authFetch } from "./auth";
 
 const BASE = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000/api/v1").replace(/\/$/, "");
 const HEALTH = BASE.replace(/\/api\/v1$/, "") + "/health";
 
-export type ChatMsg = { role: "user" | "assistant"; content: string };
+export type ChatMsg = { role: "user" | "assistant"; content: string; sources?: Sources };
 
 // Plain-language errors for network failures and timeouts; other errors pass through.
 function friendly(e: unknown): Error {
@@ -104,7 +105,7 @@ export function analyze(ticker: string, fresh = false, onProgress?: (e: Progress
 }
 
 export function chat(report: Report, history: ChatMsg[], query: string) {
-  return call<{ answer: string }>(
+  return call<{ answer: string; sources?: Sources }>(
     `${BASE}/chat`,
     {
       method: "POST",
@@ -112,12 +113,12 @@ export function chat(report: Report, history: ChatMsg[], query: string) {
         ticker: report.ticker,
         tenant_id: report.tenant_id,
         user_query: query,
-        chat_history: history.slice(-6), // backend only reads the last 6
-        memo_text: report.final_memo.slice(0, 3000), // backend truncates at 3000
+        chat_history: history.slice(-6).map((m) => ({ role: m.role, content: stripMarkers(m.content) })), // backend only reads the last 6
+        memo_text: stripMarkers(report.final_memo).slice(0, 3000), // backend truncates at 3000
         financial_metrics: report.financial_metrics as Metrics,
         competitors: report.competitors ?? [], // used only when the question is about peers
       }),
     },
     90_000,
-  ).then((r) => r.answer);
+  );
 }

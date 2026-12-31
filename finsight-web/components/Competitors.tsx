@@ -2,6 +2,7 @@
 import { CircleAlert, CircleCheck, CircleMinus, type LucideIcon } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Cell, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { axis, Tip } from "./Dashboard";
+import { Cited } from "./Cite";
 import Markdown from "./Markdown";
 import { pct, peerRow, usd, type Competitor, type Metrics, type PeerRow, type Threat } from "@/lib/finance";
 
@@ -32,7 +33,7 @@ const COLS: [string, (r: PeerRow) => string][] = [
   ["EBITDA margin", (r) => pct(r.ebitdaMargin)],
   ["Net margin", (r) => pct(r.margin)],
   ["ROE", (r) => pct(r.roe)],
-  ["Debt / Equity", (r) => x(r.de)],
+  ["Liabilities / Equity", (r) => x(r.de)],
   ["Equity ratio", (r) => pct(r.eqr)],
 ];
 
@@ -81,6 +82,7 @@ export default function Competitors({ ticker, metrics, competitors, fallback }: 
 
   return (
     <div className="space-y-4">
+      <p className="text-xs text-muted">Threat ratings and notes are the AI&apos;s judgement unless a source is marked. Peer financials come from each company&apos;s own SEC filings.</p>
       <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
         {competitors.map((c) => (
           <article key={c.name} className="rounded-lg border border-line bg-surface p-4">
@@ -95,7 +97,7 @@ export default function Competitors({ ticker, metrics, competitors, fallback }: 
               <ThreatBadge threat={c.threat} />
             </div>
             {c.overlap && <p className="mt-3 inline-block rounded bg-surface-2 px-2 py-0.5 text-xs text-ink-2">Competes in: {c.overlap}</p>}
-            <p className="mt-2 text-sm text-ink-2">{c.note}</p>
+            <p className="mt-2 text-sm text-ink-2"><Cited text={c.note} /></p>
           </article>
         ))}
       </div>
@@ -119,7 +121,13 @@ export default function Competitors({ ticker, metrics, competitors, fallback }: 
                 <tbody>
                   {rows.map((r) => (
                     <tr key={r.name} className={`border-b border-line ${r.subject ? "bg-surface-2 font-medium" : ""}`}>
-                      <td className="py-1.5 pl-1">{r.subject ? `${r.name} (subject)` : r.ticker ? `${r.name} · ${r.ticker}` : r.name}</td>
+                      <td className="py-1.5 pl-1">
+                        {r.subject ? `${r.name} (subject)` : r.ticker ? (
+                          <a href={`https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${encodeURIComponent(r.ticker)}&type=10-K`} target="_blank" rel="noreferrer" title="This company's 10-K filings on sec.gov" className="underline decoration-line underline-offset-2 hover:text-accent">
+                            {r.name} · {r.ticker}
+                          </a>
+                        ) : r.name}
+                      </td>
                       {COLS.map(([h, f]) => <td key={h} className="py-1.5 pl-4 text-right">{f(r)}</td>)}
                     </tr>
                   ))}
@@ -137,7 +145,7 @@ export default function Competitors({ ticker, metrics, competitors, fallback }: 
             <PeerChart title="Revenue, latest FY" rows={rows} k="rev" fmt={usd} tick={usd} />
             <PeerChart title="Revenue growth, YoY" rows={rows} k="growth" fmt={(n) => pct(n)} tick={pctTick} />
             <PeerChart title="Net margin" rows={rows} k="margin" fmt={(n) => pct(n)} tick={pctTick} />
-            <PeerChart title="Debt / Equity" rows={rows} k="de" fmt={(n) => x(n)} tick={(n) => `${n}x`} />
+            <PeerChart title="Liabilities / Equity" rows={rows} k="de" fmt={(n) => x(n)} tick={(n) => `${n}x`} />
           </div>
         </>
       ) : (

@@ -1,7 +1,9 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Bot, Copy, Loader2, Maximize2, Minimize2, SendHorizontal, Trash2, X } from "lucide-react";
+import { CiteContext } from "./Cite";
 import Markdown from "./Markdown";
+import { withSources } from "@/lib/citations";
 import Link from "next/link";
 import { chat, type ChatMsg } from "@/lib/api";
 import { LOGIN_REQUIRED, useUser } from "@/lib/auth";
@@ -64,8 +66,8 @@ export default function Copilot({ report, open, onClose, width, onResize }: {
     setErr(null);
     setBusy(true);
     try {
-      const answer = await chat(report, history, query);
-      const done: ChatMsg[] = [...next, { role: "assistant", content: answer }];
+      const { answer, sources } = await chat(report, history, query);
+      const done: ChatMsg[] = [...next, { role: "assistant", content: answer, sources }];
       setMsgs(done);
       saveChat(report.ticker, done);
     } catch (e) {
@@ -147,9 +149,11 @@ export default function Copilot({ report, open, onClose, width, onResize }: {
             </div>
           ) : (
             <div key={i} className="chat-answer">
-              <Markdown>{m.content}</Markdown>
+              <CiteContext.Provider value={{ sources: m.sources, filing: report.filing }}>
+                <Markdown>{m.content}</Markdown>
+              </CiteContext.Provider>
               <button
-                onClick={() => navigator.clipboard?.writeText(m.content)}
+                onClick={() => navigator.clipboard?.writeText(withSources(m.content, { sources: m.sources, filing: report.filing }))}
                 className="mt-1 flex items-center gap-1 text-xs text-muted hover:text-ink"
               >
                 <Copy size={12} aria-hidden /> Copy

@@ -9,6 +9,7 @@ from src.agents.state import AgentState
 from src.rag.embedder import embedder
 from src.rag.vector_store import vector_store
 from src.mcp.tools.edgar_client import edgar_client
+from src.agents.citations import check_markers, label, strip_markers
 from src.agents.risk_analyst import peer_metrics
 from config.settings import settings
 from config.logger import setup_logger
@@ -36,8 +37,8 @@ def _company_name(ticker: str) -> str:
 
 
 @step("news.ddg")
-def _fetch_news(name: str, ticker: str) -> str:
-    """Try the news endpoint first, then general web search. Never raises."""
+def _fetch_news(name: str, ticker: str) -> list[dict]:
+    """[{title, text, url}] from the news endpoint, else general web search. Never raises."""
     query = f"{name} ({ticker}) stock news"
     attempts = [
         ("news", lambda d: d.news(query, max_results=6)),
@@ -53,13 +54,15 @@ def _fetch_news(name: str, ticker: str) -> str:
                 title = r.get("title", "")
                 body = r.get("body", "")
                 date = r.get("date", "")
-                lines.append(f"- {title}{f' ({date})' if date else ''}: {body}")
+                url = str(r.get("url") or r.get("href") or "")
+                lines.append({"title": title, "text": f"{title}{f' ({date})' if date else ''}: {body}",
+                              "url": url if url.startswith(("https://", "http://")) else None})
             if lines:
-                return "\n".join(lines)
+                return lines
             logger.info(f"DDG {kind} search returned nothing for '{query}'.")
         except Exception as e:
             logger.warning(f"DDG {kind} search failed: {e}")
-    return "No recent news found."
+    return []
 
 
 _BULLET = re.compile(r"^\s*(?:[-*\u2022]\s+)+")  # the model sometimes writes "- item" inside a JSON list
@@ -129,21 +132,30 @@ def news_node(state: AgentState) -> dict:
     ticker = state.get("ticker")
     name = _company_name(ticker)
     logger.info(f"[Qualitative Agent] Fetching real-time news for '{name}' via DuckDuckGo...")
-    return {"news": _fetch_news(name, ticker)}
+    items = _fetch_news(name, ticker)
+    return {"news": label([n["text"] for n in items], "N") or "No recent news found.", "news_items": items}
 
 
 @step("filing_search")
 def filing_search(tenant_id: str) -> str:
-    """Official 10-K context from Pinecone (top 15 chunks). Never raises."""
+    """Official 10-K context from Pinecone (top 15 chunks, marked [F1] to [F15]). Never raises."""
     try:
         query_embedding = embedder.embed_query(
             "strategic initiatives, upcoming projects, new products, research and development pipeline, competitors, market risks"
         )
         matches = vector_store.search(tenant_id=tenant_id, query_embedding=query_embedding, top_k=15)
-        return "\n...\n".join(m["metadata"]["text"] for m in matches if m.get("metadata", {}).get("text"))
+        return label([m["metadata"]["text"] for m in matches if m.get("metadata", {}).get("text")], "F")
     except Exception:
         logger.exception("Vector search failed in macro reviewer")
         return ""
+
+
+def _passages(filing_context: str, news: list[dict]) -> dict[str, dict]:
+    """marker id -> {title, text, url} of everything the prompt shows."""
+    parts = re.split(r"(?:^|\n\.\.\.\n)\[(F\d+)\] ", filing_context)  # ['', 'F1', text, 'F2', text, ...]
+    out = {i: {"title": "10-K passage", "text": t} for i, t in zip(parts[1::2], parts[2::2])}
+    out.update({f"N{i}": n for i, n in enumerate(news, 1)})
+    return out
 
 
 def macro_reviewer_node(state: AgentState) -> dict:
@@ -159,12 +171,22 @@ def macro_reviewer_node(state: AgentState) -> dict:
     (a single object, not an array) with four keys:
 
     - "company_overview": 2-3 plain sentences on what the company does, its main segments or products, and where it sells. No opinions or figures.
-    - "macro_analysis": A 2-paragraph summary of industry headwinds, regulatory risks, and current market sentiment based on the latest news.
+    - "macro_analysis": Up to 2 paragraphs on the industry headwinds, regulatory risks and market sentiment that the sources describe.
     - "competitors": An array of up to 6 competitor objects, most threatening first, each with:
       "name" (company name), "ticker" (its US stock ticker, or null if private or non-US listed),
       "threat" ("High", "Medium" or "Low"), "overlap" (the segment or product where they compete, a few words),
       "note" (one sentence on why they matter to this company's credit profile).
     - "projects": A detailed bulleted list of upcoming projects, R&D focus areas, and new product pipelines. Incorporate recent developments from the live news where available.
+
+    GROUNDING (company_overview, macro_analysis and projects): every statement must be stated in the excerpts or news below.
+    Do not add general industry knowledge, causes, analyst views or sentiment they don't state; a headline supports only
+    what it literally says. Leave out any topic they don't cover, even if that makes a section short.
+
+    MARKERS: each source below starts with a marker such as [F3] (10-K excerpt) or [N2] (news). In company_overview,
+    macro_analysis and projects, end every statement with the marker of the source that states it,
+    copied exactly, before the full stop. Use at most two markers per statement and only markers shown below.
+    Competitors are the exception to both rules: always list the main ones from your own knowledge of the industry, and
+    mark a note only when a source states it.
 
     If the live news says no results were found, rely on the SEC excerpts only and do not invent current events.
 
@@ -191,13 +213,25 @@ def macro_reviewer_node(state: AgentState) -> dict:
         if not isinstance(raw, dict):
             raw = {}
 
+        passages, sources = _passages(retrieved_context, state.get("news_items") or []), {}
+
+        def cite(text):
+            text, cited = check_markers(text, passages) if text else (text, {})
+            for i, src in cited.items():
+                sources.setdefault(i, src)
+            return text
+
         competitors = _competitors(raw.get("competitors"), bool(state.get("fresh")))
+        for c in competitors:
+            c["note"] = cite(c["note"])
         return {
-            "company_overview": _as_text(raw.get("company_overview"), None),
-            "macro_analysis": _as_text(raw.get("macro_analysis"), "Not available."),
+            "company_overview": cite(_as_text(raw.get("company_overview"), None)),
+            "macro_analysis": cite(_as_text(raw.get("macro_analysis"), "Not available.")),
             "competitors": competitors,
-            "competitor_analysis": _competitor_text(competitors),
-            "upcoming_projects": _as_text(raw.get("projects"), "No project data found."),
+            "competitor_analysis": strip_markers(_competitor_text(competitors)),
+            "upcoming_projects": cite(_as_text(raw.get("projects"), "No project data found.")),
+            "passages": passages,
+            "sources": sources,
             "evidence": [retrieved_context, realtime_news],
         }
     except Exception as e:

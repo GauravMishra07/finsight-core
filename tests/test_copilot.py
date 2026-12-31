@@ -48,11 +48,21 @@ def test_searches_and_calculates_then_answers():
     ])
     assert answer == "Debt grew **20%**."
     assert searches == [("MSFT__1", "debt maturities")]
-    assert results == ["passage about debt maturities", "20"]
+    assert results == ["[F1] passage about debt maturities", "20"]
     msgs = seen[1]["messages"]  # second call saw the assistant tool calls and both results
     assert msgs[1]["role"] == "assistant" and len(msgs[1]["tool_calls"]) == 2
-    assert [m["content"] for m in msgs[2:]] == ["passage about debt maturities", "20"]
+    assert [m["content"] for m in msgs[2:]] == ["[F1] passage about debt maturities", "20"]
     assert msgs[2]["tool_call_id"] == "c0"
+
+
+def test_searches_continue_the_excerpt_numbering():
+    real, passages = copilot.search_filing, ["a", "b"]
+    copilot.search_filing = lambda tenant, q: ["b", "new"]
+    try:
+        out = copilot._run_tool("search_filing", {"query": "q"}, "T", "", passages)
+    finally:
+        copilot.search_filing = real
+    assert out == "[F2] b\n...\n[F3] new" and passages == ["a", "b", "new"]  # a repeat keeps its number
 
 
 def test_rounds_are_bounded():

@@ -21,7 +21,7 @@ OK = {"ticker": "MSFT", "tenant_id": "MSFT__0000950170-24-087843", "user_query":
 def _stub(calls):
     def answer(req):
         calls.append(req)
-        return "stub answer", []
+        return "stub answer", [], {}
     return answer
 
 
@@ -31,6 +31,7 @@ def test_chat_rejects_bad_input():
         {"user_query": "   "},
         {"user_query": "x" * 1001},
         {"tenant_id": "someone_else"},
+        {"tenant_id": "MSFT__0000950170-24-087843__other"},
         {"ticker": "MSFT; DROP"},
         {"chat_history": [{"role": "user", "content": "q"}] * 7},
         {"financial_metrics": {"x": "y" * 50_000}},
@@ -183,6 +184,7 @@ def test_peers_only_sent_for_peer_questions():
     for q in ("How does its margin compare with peers?", "Alphabet revenue?", "vs GOOGL", "Who are the main competitors?",
               "Is Coca-Cola a threat?"):
         assert '"Alphabet Inc."' in api.peers_text(req(q)), q
+    assert '(FY2025)' in api.peers_text(req("Alphabet revenue?"))  # MSFT is FY2026: a bare value got the wrong year
     assert '"2025":402836' in api.peers_text(req("Alphabet revenue?"))  # metrics in the compact prompt shape
     assert api.peers_text(req("and its debt?", [{"role": "user", "content": "Tell me about Alphabet"}]))  # follow-up
     assert api.peers_text(api.ChatRequest(**{**OK, "user_query": "compare with peers"})) == ""  # no peers sent

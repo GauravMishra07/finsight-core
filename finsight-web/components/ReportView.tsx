@@ -8,6 +8,7 @@ import Competitors from "./Competitors";
 import Copilot, { CHAT_DEFAULT } from "./Copilot";
 import Dashboard from "./Dashboard";
 import MacroRisk from "./MacroRisk";
+import { Cited, CiteContext, SourceList } from "./Cite";
 import Markdown from "./Markdown";
 import Pipeline from "./Pipeline";
 import RunDetails from "./RunDetails";
@@ -15,6 +16,7 @@ import VerdictBadge from "./VerdictBadge";
 import VerificationLine from "./VerificationLine";
 import { analyze, getSample } from "@/lib/api";
 import { LOGIN_REQUIRED, useUser } from "@/lib/auth";
+import { withSources } from "@/lib/citations";
 import { getReport, saveReport } from "@/lib/store";
 import { verdictFromMemo, type Report } from "@/lib/finance";
 
@@ -109,7 +111,7 @@ export default function ReportView() {
   const accession = report.tenant_id?.split("__")[1];
 
   const download = () => {
-    const url = URL.createObjectURL(new Blob([memo], { type: "text/markdown" }));
+    const url = URL.createObjectURL(new Blob([withSources(memo, report)], { type: "text/markdown" }));
     const a = Object.assign(document.createElement("a"), { href: url, download: `${ticker}-credit-memo.md` });
     a.click();
     URL.revokeObjectURL(url);
@@ -120,6 +122,7 @@ export default function ReportView() {
   };
 
   return (
+    <CiteContext.Provider value={{ sources: report.sources, filing: report.filing }}>
     <div
       className="mx-auto max-w-[1920px] lg:grid lg:grid-cols-[minmax(0,1fr)_var(--chat-w)]"
       style={{ "--chat-w": `${chatW}px` } as React.CSSProperties}
@@ -135,12 +138,12 @@ export default function ReportView() {
               <VerdictBadge verdict={verdictFromMemo(memo)} />
             </div>
             <p className="mt-1 text-xs text-muted">
-              Latest SEC 10-K{accession ? ` · accession ${accession}` : ""}
+              {report.filing ? <a href={report.filing.url} target="_blank" rel="noreferrer" className="underline hover:text-ink">Latest SEC 10-K</a> : "Latest SEC 10-K"}{accession ? ` · accession ${accession}` : ""}
               {report.savedAt ? ` · generated ${new Date(report.savedAt).toLocaleString()}` : ""}
               {report.sample && " · pre-generated sample, Re-run for a live analysis"}
             </p>
             {report.verification && <VerificationLine v={report.verification} onShow={showUntraced} />}
-            {report.company_overview && <p className="mt-2 max-w-3xl text-sm text-ink-2">{report.company_overview}</p>}
+            {report.company_overview && <p className="mt-2 max-w-3xl text-sm text-ink-2"><Cited text={report.company_overview} /></p>}
           </div>
           <div className="flex flex-wrap gap-2">
             <button className={btn} onClick={() => run(true)} title="Runs the full pipeline again (~2 min)">
@@ -148,7 +151,7 @@ export default function ReportView() {
             </button>
             <button
               className={btn}
-              onClick={() => navigator.clipboard?.writeText(memo).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}
+              onClick={() => navigator.clipboard?.writeText(withSources(memo, report)).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}
             >
               {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />} {copied ? "Copied" : "Copy memo"}
             </button>
@@ -187,6 +190,7 @@ export default function ReportView() {
           {tab === "Memo" && (
             <article className="max-w-3xl rounded-lg border border-line bg-surface p-4 sm:p-8 print:border-0 print:p-0">
               <Markdown highlight={report.verification?.ungrounded}>{memo}</Markdown>
+              <SourceList text={memo} />
             </article>
           )}
           {tab === "Competitors" && (
@@ -208,6 +212,7 @@ export default function ReportView() {
         </button>
       )}
     </div>
+    </CiteContext.Provider>
   );
 }
 

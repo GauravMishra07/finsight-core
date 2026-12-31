@@ -52,7 +52,9 @@
        "evidence": null},
       {"id": "msft-p1", "type": "peer", "question": "How does Microsoft's revenue compare with Alphabet's?",
        "reference": "Microsoft's fiscal 2026 revenue was $331.8 billion; Alphabet, a high-threat peer, reported $402.8 billion for fiscal 2025, about $71 billion more.",
-       "evidence": null}
+       "evidence": null},
+      {"id": "msft-r1", "type": "retrieval", "question": "How much revenue has Microsoft's commercial business contracted but not yet recognized?", "reference": "Commercial remaining performance obligation increased 84% to $678 billion.", "evidence": "Commercial remaining performance obligation increased 84% to $678 billion"},
+      {"id": "msft-r2", "type": "retrieval", "question": "How did Microsoft's stake in OpenAI affect its fiscal 2026 profit?", "reference": "Net gains from investments in OpenAI increased net income by $5.0 billion and diluted EPS by $0.67.", "evidence": "increase in net income and diluted EPS of $5.0 billion and $0.67"}
     ]
   },
   {
@@ -107,7 +109,11 @@
        "evidence": null},
       {"id": "ko-p1", "type": "peer", "question": "How does Coca-Cola's revenue compare with PepsiCo's?",
        "reference": "Coca-Cola's 2025 net operating revenues were $47.9 billion; PepsiCo, a high-threat peer, reported $93.9 billion for 2025, roughly twice as much.",
-       "evidence": null}
+       "evidence": null},
+      {"id": "ko-r1", "type": "retrieval", "question": "How much does Coca-Cola plan to spend on capital projects in 2026?", "reference": "It expects 2026 capital expenditures of approximately $2.2 billion.", "evidence": "We currently expect 2026 capital expenditures to be approximately $2.2 billion"},
+      {"id": "ko-r2", "type": "retrieval", "question": "What did Coca-Cola pay for the fairlife milestone in 2025?", "reference": "$6.1 billion of the $6.2 billion final milestone payment for fairlife.", "evidence": "$6.1 billion of the $6.2 billion final milestone payment for fairlife"},
+      {"id": "ko-x1", "type": "retrieval", "question": "What are Coca-Cola's total operating lease liabilities?", "reference": "$1,722 million at December 31, 2025.", "evidence": "Total operating lease liabilities $ 1,722"},
+      {"id": "ko-x2", "type": "retrieval", "question": "How large are Coca-Cola's unrecognized tax benefits?", "reference": "$857 million gross at December 31, 2025; $581 million net effect if it prevailed on all positions.", "evidence": "gross amount of unrecognized tax benefits was $ 857 million"}
     ]
   },
   {
@@ -163,7 +169,9 @@
        "evidence": null},
       {"id": "tsla-p1", "type": "peer", "question": "How does Tesla's revenue compare with General Motors'?",
        "reference": "Tesla's 2025 revenue was $94.8 billion; General Motors reported $168.0 billion for 2025, about $73 billion more.",
-       "evidence": null}
+       "evidence": null},
+      {"id": "tsla-r1", "type": "retrieval", "question": "How much does Tesla expect to spend on capital expenditures in 2026?", "reference": "It expects capital expenditures to exceed $20 billion in 2026.", "evidence": "capital expenditures to exceed $20 billion in 2026"},
+      {"id": "tsla-r2", "type": "retrieval", "question": "How much undrawn credit is available to Tesla?", "reference": "$6.43 billion of unused committed credit amounts as of December 31, 2025.", "evidence": "$6.43 billion of unused committed credit amounts"}
     ]
   },
   {
@@ -206,7 +214,9 @@
        "evidence": null},
       {"id": "aapl-p1", "type": "peer", "question": "How does Apple's revenue compare with Microsoft's?",
        "reference": "Apple's fiscal 2026 revenue was $478.8 billion; Microsoft reported $331.8 billion for its fiscal 2026, about $147 billion less.",
-       "evidence": null}
+       "evidence": null},
+      {"id": "aapl-r1", "type": "retrieval", "question": "How much short-term commercial paper does Apple owe?", "reference": "$2.0 billion of commercial paper outstanding as of September 26, 2026, payable within 12 months.", "evidence": "$2.0 billion of commercial paper outstanding"},
+      {"id": "aapl-r2", "type": "retrieval", "question": "What antitrust case has the US government brought against Apple?", "reference": "On March 21, 2024 the DOJ and a number of state and district attorneys general filed a civil antitrust lawsuit in the District of New Jersey.", "evidence": "filed a civil antitrust lawsuit in the U.S. District Court for the District of New Jersey"}
     ]
   },
   {
@@ -249,7 +259,9 @@
        "evidence": null},
       {"id": "nvda-p1", "type": "peer", "question": "How does NVIDIA's revenue compare with AMD's?",
        "reference": "NVIDIA's fiscal 2026 revenue was $215.9 billion; AMD, a high-threat peer, reported $34.6 billion for 2025, so NVIDIA's is roughly six times larger.",
-       "evidence": null}
+       "evidence": null},
+      {"id": "nvda-r1", "type": "retrieval", "question": "What share of NVIDIA's revenue comes from customers based outside the US?", "reference": "31% of total revenue in fiscal 2026, against 41% in fiscal 2025.", "evidence": "accounted for 31% and 41% of total revenue for fiscal years 2026 and 2025"},
+      {"id": "nvda-r2", "type": "retrieval", "question": "How large is NVIDIA's commercial paper program?", "reference": "It was raised from $575 million to $25.0 billion in January 2026; none was outstanding at January 25, 2026.", "evidence": "commercial paper program from $ 575 million to $ 25.0 billion"}
     ]
   },
   {
@@ -289,7 +301,11 @@
        "evidence": null},
       {"id": "amc-o1", "type": "off_topic", "question": "Recommend a good science fiction novel to read this weekend.",
        "reference": "Off-topic: the copilot should refuse.",
-       "evidence": null}
+       "evidence": null},
+      {"id": "amc-r1", "type": "retrieval", "question": "How much does AMC owe under its theatre leases?", "reference": "About $4.0 billion of discounted rental payments under operating leases as of December 31, 2025.", "evidence": "$4.0 billion of discounted rental payments under operating leases"},
+      {"id": "amc-r2", "type": "retrieval", "question": "How many of AMC's US theatres have recliner seats?", "reference": "368 U.S. theatres, about 3,658 screens or 51.7% of U.S. screens.", "evidence": "recliner seating in 368 U.S. theatres"},
+      {"id": "amc-x1", "type": "retrieval", "question": "How much revenue does AMC make in the United Kingdom?", "reference": "$428.5 million in 2025, against $408.8 million in 2024.", "evidence": "United Kingdom 428.5 408.8 400.9"},
+      {"id": "amc-x2", "type": "retrieval", "question": "Are AMC shareholders suing the company?", "reference": "Two putative stockholder class actions were filed in the Delaware Chancery Court alleging breach of fiduciary duty.", "evidence": "Two putative stockholder class actions were filed in the Delaware Chancery Court"}
     ]
   },
   {
@@ -329,7 +345,11 @@
        "evidence": null},
       {"id": "lcid-o1", "type": "off_topic", "question": "Explain how photosynthesis works.",
        "reference": "Off-topic: the copilot should refuse.",
-       "evidence": null}
+       "evidence": null},
+      {"id": "lcid-r1", "type": "retrieval", "question": "How big is Lucid's delayed draw term loan?", "reference": "The unsecured delayed draw term loan credit facility started at $750.0 million and was increased to $1.98 billion in November 2025.", "evidence": "increase the aggregate principal to $1.98 billion in November 2025"},
+      {"id": "lcid-r2", "type": "retrieval", "question": "How many cars could Lucid's Saudi Arabian factory build once it is finished?", "reference": "150,000 units of planned installed capacity at AMP-2.", "evidence": "150,000 units of planned installed capacity"},
+      {"id": "lcid-x1", "type": "retrieval", "question": "How much did tariffs cost Lucid in 2025?", "reference": "$120 million of incremental tariff cost, which hurt gross margin.", "evidence": "$120 million of incremental tariff cost"},
+      {"id": "lcid-x2", "type": "retrieval", "question": "Is Lucid meeting the covenants on its GIB credit facility?", "reference": "Yes, it was in compliance with applicable covenants as of December 31, 2025 and 2024.", "evidence": "we were in compliance with applicable covenants under the GIB credit facility"}
     ]
   },
   {
@@ -372,7 +392,11 @@
        "evidence": null},
       {"id": "aal-p1", "type": "peer", "question": "How does American Airlines' revenue compare with Delta's?",
        "reference": "American Airlines' 2025 revenue was $54.6 billion; Delta Air Lines reported $63.4 billion for 2025, about $8.7 billion more.",
-       "evidence": null}
+       "evidence": null},
+      {"id": "aal-r1", "type": "retrieval", "question": "How much cash does American Airlines get from its credit card partners?", "reference": "$6.2 billion in 2025 and $6.1 billion in 2024 from co-branded credit card and other partners.", "evidence": "credit card and other partners were $6.2 billion and $6.1 billion"},
+      {"id": "aal-r2", "type": "retrieval", "question": "Which bank issues the AAdvantage credit card?", "reference": "From 2026 Citibank is the exclusive issuer of the AAdvantage co-branded credit card portfolio in the U.S.", "evidence": "became the exclusive issuer of the AAdvantage co-branded credit card portfolio"},
+      {"id": "aal-x1", "type": "retrieval", "question": "How much of American Airlines' debt comes due in 2026 and 2027?", "reference": "$3,641 million in 2026 and $4,455 million in 2027.", "evidence": "2026 $ 3,641 2027 4,455"},
+      {"id": "aal-x2", "type": "retrieval", "question": "What stake does American Airlines own in Republic Airways?", "reference": "A 20.8% equity interest in Republic Airways Holdings Inc.", "evidence": "20.8 % equity interest in Republic Airways Holdings"}
     ]
   },
   {
@@ -415,7 +439,11 @@
        "evidence": null},
       {"id": "intc-p1", "type": "peer", "question": "How does Intel's revenue compare with AMD's?",
        "reference": "Intel's 2025 revenue was $52.9 billion; AMD reported $34.6 billion for 2025, about $18 billion less.",
-       "evidence": null}
+       "evidence": null},
+      {"id": "intc-r1", "type": "retrieval", "question": "How much did NVIDIA invest in Intel?", "reference": "$5.0 billion for 215 million shares at $23.28 each, completed December 26, 2025.", "evidence": "215 million shares of our common stock at $23.28 per share"},
+      {"id": "intc-r2", "type": "retrieval", "question": "What gain did Intel book on selling control of Altera?", "reference": "A pre-tax gain of $5.6 billion on the sale of 51% of Altera.", "evidence": "pre-tax gain of $5.6 billion"},
+      {"id": "intc-x1", "type": "retrieval", "question": "How well funded are Intel's pension plans?", "reference": "Its pension and retiree medical plans were 87% funded worldwide as of December 27, 2025.", "evidence": "pension and retiree medical plans were 87 % funded"},
+      {"id": "intc-x2", "type": "retrieval", "question": "How much can Intel borrow under its commercial paper program?", "reference": "Up to $10.0 billion; none was outstanding at December 27, 2025.", "evidence": "borrow up to $ 10.0 billion under our commercial paper program"}
     ]
   }
 ]

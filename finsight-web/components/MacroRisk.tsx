@@ -4,6 +4,7 @@ import {
   ChevronDown, CircleAlert, CircleCheck, CircleMinus, Compass, Gauge, Globe, Landmark, Scale, ShieldAlert, Swords,
   TrendingUp, Truck, type LucideIcon,
 } from "lucide-react";
+import { Cited } from "./Cite";
 import Markdown from "./Markdown";
 import { fmtRatio, pct, ratios, trend, type Metrics, type Ratio } from "@/lib/finance";
 import { figures, group, MACRO_THEMES, sentences } from "@/lib/insights";
@@ -17,9 +18,10 @@ const LEVEL = {
   crit: { icon: CircleAlert, text: "text-crit", bg: "bg-crit" },
 } as const;
 // Ratio label -> its key in finance.trend() rows, for the 5-year view.
-const TREND_KEY: Record<string, "de" | "margin" | "ebitdaMargin" | "roa" | "roe" | "eqr"> = {
-  "Debt / Equity": "de", "Net margin": "margin", "EBITDA margin": "ebitdaMargin",
+const TREND_KEY: Record<string, "de" | "margin" | "ebitdaMargin" | "roa" | "roe" | "eqr" | "debtToEbitda" | "coverage"> = {
+  "Liabilities / Equity": "de", "Net margin": "margin", "EBITDA margin": "ebitdaMargin",
   "Return on assets": "roa", "Return on equity": "roe", "Equity ratio": "eqr",
+  "Debt / EBITDA": "debtToEbitda", "Interest coverage": "coverage",
 };
 
 /** Figures ($, %, ×) in analyst text, highlighted so the eye finds the numbers first. */
@@ -27,7 +29,7 @@ export function Figures({ text }: { text: string }) {
   return (
     <>
       {figures(text).map((p, i) =>
-        p.fig ? <span key={i} className="num rounded bg-accent/10 px-1 font-semibold text-ink">{p.t}</span> : p.t,
+        p.fig ? <span key={i} className="num rounded bg-accent/10 px-1 font-semibold text-ink">{p.t}</span> : <Cited key={i} text={p.t} />,
       )}
     </>
   );

@@ -3,7 +3,14 @@ export type Metric = { value: string; source: string; history?: Point[]; as_of?:
 export type Metrics = Record<string, Metric>;
 export type Verdict = "Approve" | "Review" | "Decline";
 
+// src/agents/citations.py: what a marker such as [F3] in the text points to; filing: the 10-K on sec.gov
+export type Source = { id: string; title: string; quote: string; url: string | null };
+export type Sources = Record<string, Source>;
+export type Filing = { url: string; viewer: string };
+
 export type Report = {
+  sources?: Sources; // absent on reports from before citations existed
+  filing?: Filing;
   ticker: string;
   tenant_id: string;
   financial_metrics: Metrics;
@@ -111,17 +118,24 @@ const latestVals = (m: Metrics): Vals => ({
   liab: latest(m["Total Liabilities"]), eq: latest(m["Stockholders Equity"]),
 });
 
+/** Debt ÷ EBITDA means nothing when EBITDA isn't positive; coverage then is simply negative. */
+const debtRatios = (debt: number | null, ebitda: number | null, interest: number | null) => ({
+  debtToEbitda: ebitda !== null && ebitda <= 0 ? null : div(debt, ebitda),
+  coverage: div(ebitda, interest),
+});
+
 const num = (v: unknown) => (typeof v === "number" ? v : null);
 
 /** Ratios for every fiscal year in the history, oldest first, plus revenue growth. */
 export function trend(m: Metrics) {
-  const rows = byYear(m, ["Revenue", "Net Income", "Total Assets", "Total Liabilities", "Stockholders Equity", "EBITDA"]);
+  const rows = byYear(m, ["Revenue", "Net Income", "Total Assets", "Total Liabilities", "Stockholders Equity", "EBITDA", "Total Debt", "Interest Expense"]);
   return rows.map((r, i) => {
     const rev = num(r["Revenue"]), prev = i ? num(rows[i - 1]["Revenue"]) : null;
     return {
       fy: String(r.fy),
       growth: rev !== null && prev ? (rev - prev) / Math.abs(prev) : null,
       ebitdaMargin: div(num(r["EBITDA"]), rev),
+      ...debtRatios(num(r["Total Debt"]), num(r["EBITDA"]), num(r["Interest Expense"])),
       ...derive({ rev, ni: num(r["Net Income"]), assets: num(r["Total Assets"]), liab: num(r["Total Liabilities"]), eq: num(r["Stockholders Equity"]) }),
     };
   });
@@ -157,13 +171,18 @@ export function peerRow(name: string, ticker: string | null, m: Metrics, subject
 export function ratios(m: Metrics): Ratio[] {
   const { de, margin, roa, roe, eqr } = derive(latestVals(m));
   const em = div(latest(m["EBITDA"]), latest(m["Revenue"]));
+  const { debtToEbitda, coverage } = debtRatios(latest(m["Total Debt"]), latest(m["EBITDA"]), latest(m["Interest Expense"]));
   return [
-    { label: "Debt / Equity", value: de, unit: "x", ...band(de, [1, 2], false, ["Low leverage", "Moderate leverage", "High leverage"]) },
+    { label: "Liabilities / Equity", value: de, unit: "x", ...band(de, [1, 2], false, ["Low leverage", "Moderate leverage", "High leverage"]) },
     { label: "Net margin", value: margin, unit: "%", ...band(margin, [0.05, 0.15], true, ["Thin", "Healthy", "Strong"]) },
     { label: "EBITDA margin", value: em, unit: "%", ...band(em, [0.1, 0.25], true, ["Thin", "Healthy", "Strong"]) },
     { label: "Return on assets", value: roa, unit: "%", ...band(roa, [0.02, 0.08], true, ["Weak", "Adequate", "Strong"]) },
     { label: "Return on equity", value: roe, unit: "%", ...band(roe, [0.08, 0.18], true, ["Weak", "Adequate", "Strong"]) },
     { label: "Equity ratio", value: eqr, unit: "%", ...band(eqr, [0.3, 0.5], true, ["Thin cushion", "Adequate", "Well capitalised"]) },
+    ...(m["Total Debt"] ? [ // absent on reports from before cash and debt were fetched
+      { label: "Debt / EBITDA", value: debtToEbitda, unit: "x" as const, ...band(debtToEbitda, [2, 4], false, ["Low", "Moderate", "High"]) },
+      { label: "Interest coverage", value: coverage, unit: "x" as const, ...band(coverage, [2, 5], true, ["Weak", "Adequate", "Strong"]) },
+    ] : []),
   ];
 }
 

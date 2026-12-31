@@ -1,6 +1,7 @@
 # src/mcp/tools/edgar_client.py
 # Direct SEC client (requests only). Replaces edgartools, whose pandas/pyarrow imports cost ~100 MB of Render's 512 MB.
 import gc
+import html as html_lib
 import re
 import time
 from typing import NamedTuple, Optional
@@ -13,12 +14,13 @@ from config.telemetry import step
 
 logger = setup_logger(__name__)
 
-MAX_CHARS = 480_000      # cap to protect Render's 512 MB
+MAX_CHARS = 1_200_000    # the longest filings seen (big banks, utilities) are ~1.2M; a lower cap cuts off the debt notes
 MIN_CHARS = 50_000       # real 10-Ks are far larger; rejects partial amendments
 
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
 ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{acc}/{doc}"
+VIEWER_URL = "https://www.sec.gov/cgi-bin/viewer?action=view&cik={cik}&accession_number={acc}&xbrl_type=v"
 
 
 class Company(NamedTuple):
@@ -33,15 +35,30 @@ class Filing(NamedTuple):
     cik: int
 
 
+def filing_links(filing: Filing) -> dict:
+    """Pages a reader can open: the 10-K itself and SEC's viewer of its tagged financial statements."""
+    return {"url": ARCHIVE_URL.format(cik=filing.cik, acc=filing.accession_no.replace("-", ""), doc=filing.primary_doc),
+            "viewer": VIEWER_URL.format(cik=filing.cik, acc=filing.accession_no)}
+
+
 def _norm(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", name.lower())
 
 
+_BLOCK = re.compile(r"/?(?:p|div|br|li|tr|table|h[1-6])", re.I)
+
+
 @step("parse.strip_html")
 def _strip_html(html: str) -> str:
-    html = re.sub(r"(?is)<(script|style).*?>.*?</\1>", " ", html)
-    text = re.sub(r"(?s)<[^>]+>", " ", html)
-    return re.sub(r"\s+", " ", text)
+    # ix:header is inline XBRL's hidden block (tag codes, contexts): invisible in a browser, 5-20% of the text here
+    html = re.sub(r"(?is)<(script|style|ix:header)\b.*?</\1>", " ", html)
+    # One line per paragraph and per table row, so the chunker cuts between them and not inside them.
+    # Bare block tags first: everything after that works on ~1/8 of the page (Render has 512 MB).
+    html = re.sub(r"<(/?\w+)?[^>]*>", lambda t: f"<{t[1]}>" if t[1] and _BLOCK.fullmatch(t[1]) else " ", html)
+    html = re.sub(r"\s+", " ", html)
+    html = re.sub(r"(?i)<table>.*?</table>", lambda t: re.sub(r"(?i)</?(?:p|div|br)>", " ", t[0]), html)
+    text = html_lib.unescape(re.sub(r"<[^>]+>", "\n", html)).replace("\u200b", "")
+    return re.sub(r" ?\n\s*", "\n", re.sub(r"[^\S\n]+", " ", text))
 
 
 class EdgarDataClient:

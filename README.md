@@ -8,6 +8,7 @@ The application has a decoupled architecture: a **FastAPI** backend running a La
 
 ## ✨ Key Features
 * **Audited Financials, Not Guesses:** Numbers come straight from the SEC's XBRL data (last 5 fiscal years), never from the LLM.
+* **Citations:** Figures link to the SEC data they match, and statements from the filing or news link to the passage; the 10-K opens at the quoted sentence.
 * **Hybrid RAG Search:** Cleans and chunks the 10-K, embeds it with Pinecone hosted inference, and retrieves the passages that matter; the copilot merges vector and BM25 keyword rankings (projects, R&D, strategy, risks).
 * **Real-Time News:** DuckDuckGo news and web results are blended in to contrast the filing with today's headlines.
 * **Competitor Benchmarking:** Identifies peers with a threat level, and pulls audited SEC metrics for up to 4 listed competitors.
@@ -29,9 +30,9 @@ The quantitative and qualitative agents run **in parallel**, then the underwrite
 
 ### 1. 📥 Extractor Agent (Data Ingestion & RAG Prep)
 * Resolves the company and its latest 10-K from SEC EDGAR via direct SEC JSON endpoints (no edgartools, to save ~100 MB RAM).
-* Strips HTML into clean text with `BeautifulSoup` and splits it into chunks.
+* Strips the HTML and hidden XBRL codes, keeps paragraphs and table rows on their own lines, and splits the text into chunks.
 * Embeds the chunks with Pinecone hosted inference (`multilingual-e5-large`, 1024-dim), so no ML model runs on the server.
-* Upserts in batches into a per-filing **Pinecone** namespace (`{TICKER}__{accession}`). Already-indexed filings are reused, not re-embedded.
+* Upserts in batches into a per-filing **Pinecone** namespace (`{TICKER}__{accession}__{version}`). Already-indexed filings are reused, not re-embedded.
 
 ### 2. 📊 Quantitative Agent (Risk Analyst)
 * **How it works:** Calls the SEC `companyconcept` XBRL API for exact accounting values (Revenue, Net Income, Assets, Liabilities, Equity and more) with a 5-year history. Falls back to the filing's statement pages if needed.
@@ -134,7 +135,7 @@ cd finsight-web && node --test lib/finance.test.ts
 
 ## 📏 Evals (RAGAS + LangSmith)
 
-`evals/` scores the three outputs users see against a golden set checked against the filings (`evals/golden.json`: 100 questions over 9 companies, from MSFT and AAPL to loss-making AMC and Lucid, numbers verified against SEC XBRL, text answers tied to a verbatim 10-K phrase).
+`evals/` scores the three outputs users see against a golden set checked against the filings (`evals/golden.json`: 100 questions plus 28 search-only ones over 9 companies, from MSFT and AAPL to loss-making AMC and Lucid, numbers verified against SEC XBRL, text answers tied to a verbatim 10-K phrase).
 
 | Suite | Metrics |
 |---|---|
