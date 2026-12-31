@@ -8,6 +8,7 @@ The application has a decoupled architecture: a **FastAPI** backend running a La
 
 ## ✨ Key Features
 * **Audited Financials, Not Guesses:** Numbers come straight from the SEC's XBRL data (last 5 fiscal years), never from the LLM.
+* **Citations:** Figures link to the SEC data they match, and statements from the filing or news link to the passage; the 10-K opens at the quoted sentence.
 * **Hybrid RAG Search:** Cleans and chunks the 10-K, embeds it with Pinecone hosted inference, and retrieves the passages that matter; the copilot merges vector and BM25 keyword rankings (projects, R&D, strategy, risks).
 * **Real-Time News:** DuckDuckGo news and web results are blended in to contrast the filing with today's headlines.
 * **Competitor Benchmarking:** Identifies peers with a threat level, and pulls audited SEC metrics for up to 4 listed competitors.

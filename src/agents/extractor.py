@@ -3,7 +3,7 @@ import gc
 import time
 
 from src.agents.state import AgentState
-from src.mcp.tools.edgar_client import edgar_client
+from src.mcp.tools.edgar_client import edgar_client, filing_links
 from src.rag.chunker import chunker
 from src.rag.embedder import embedder
 from src.rag.vector_store import vector_store
@@ -41,12 +41,13 @@ def extractor_node(state: AgentState) -> dict:
 
     accession = filing.accession_no
     namespace = filing_namespace(ticker, accession)
+    links = filing_links(filing)
     document_id = f"{ticker.upper()}_{accession}"
 
     # 2. Cache hit: this exact filing is already embedded
     if vector_store.has_document(namespace, document_id):
         logger.info(f"[Extractor Agent] Cache hit for {namespace}. Skipping download and embedding.")
-        return {"tenant_id": namespace, "filing_chunks_indexed": True}
+        return {"tenant_id": namespace, "filing_chunks_indexed": True, "filing": links}
 
     # 3. Cache miss: full pipeline
     raw_text = edgar_client.get_filing_text(filing)
@@ -89,6 +90,7 @@ def extractor_node(state: AgentState) -> dict:
             "tenant_id": namespace,
             "raw_filing_text": preview,
             "filing_chunks_indexed": True,
+            "filing": links,
         }
 
     except Exception as e:

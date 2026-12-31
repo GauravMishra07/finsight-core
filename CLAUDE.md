@@ -23,7 +23,8 @@ npm run build                          # must succeed: produces out/
 ## Pipeline (`src/agents/graph.py`)
 Three LangGraph supersteps, (extractor + filing search ∥ news) → (risk_analyst ∥ macro_reviewer) → underwriter, then a bounded verify loop: underwriter → critic → (underwriter | END). `news` needs only the ticker, so it overlaps the cold ingest. A node starts only when the whole previous step finishes: don't add a node to one branch (the other waits), and keep the underwriter's incoming edge a join (`add_edge([...], ...)`); two plain edges from different steps run it twice. State: `src/agents/state.py` (`AgentState`; `errors` append-only via `operator.add`).
 - **extractor**: latest 10-K via `src/mcp/tools/edgar_client.py` (don't bring back edgartools: ~100 MB), Pinecone namespace `{TICKER}__{accession}__{INDEX_VERSION}` (`filing_namespace`; bump the version when text extraction or chunking changes, or indexed filings stay on the old text). Chunk 0 is the cache-hit marker and is written **last**: keep the reversed batch order.
-- **risk_analyst**: XBRL → `financial_metrics`. Parallel fetches use `telemetry.pmap`, never a bare ThreadPoolExecutor; every sec.gov request goes through `_get` (`SEC_GAP`, SEC's 10 req/s).
+- **risk_analyst**: XBRL → `financial_metrics`, incl. cash, debt, interest and cash flow (`_credit_metrics`, not for peers). Total Liabilities is not debt; debt is assembled from several tags (`_debt`), so check a new filer against its 10-K. Parallel fetches use `telemetry.pmap`, never a bare ThreadPoolExecutor; every sec.gov request goes through `_get` (`SEC_GAP`, SEC's 10 req/s).
+- **citations** (`src/agents/citations.py`): markers in text, `[F#]` 10-K passage, `[N#]` news, `[P#]` peer (placed by the model, dropped by code when the source doesn't fit), `[X#]` SEC metric (added by code only). The critic cites once, after its last check: revisions start from the plain memo. Strip markers (`strip_markers`) before putting report text into another prompt.
 - **macro_reviewer**: company overview, macro, `competitors` (first `MAX_PEERS` get metrics), projects.
 - **underwriter**: keep the `## Final Underwriting Recommendation` heading; the frontend parses the verdict from it.
 - **critic** (`src/agents/critic.py`, no LLM): `grounding.check_figures`, at most `MAX_REVISIONS` (2). Add every real false positive as a case in `tests/test_grounding.py`.
@@ -61,6 +62,7 @@ Three LangGraph supersteps, (extractor + filing search ∥ news) → (risk_analy
 .venv/Scripts/python -m tests.test_llm                 # offline; Groq retry/fallback, stubbed client
 .venv/Scripts/python -m tests.test_graph               # offline; supersteps overlap, underwriter runs once, critic loop bounded
 .venv/Scripts/python -m tests.test_copilot             # offline; tool loop, round cap, safe calculate
+.venv/Scripts/python -m tests.test_citations           # offline; source markers, total debt per filer
 .venv/Scripts/python -m tests.test_hybrid              # offline; copilot search ranking (BM25 + vector fusion)
 .venv/Scripts/python -m tests.test_grounding           # offline; critic figure checks (real false positives)
 .venv/Scripts/python -m tests.test_auth_security       # offline
@@ -68,7 +70,7 @@ TEST_DATABASE_URL=postgresql://postgres:dev@localhost:5433/finsight TEST_REDIS_U
   .venv/Scripts/python -m tests.test_auth_routes       # throwaway Postgres (docker postgres:17-alpine) + optional Redis
 python tests/test_e2e.py                               # live: hits SEC, Pinecone, Groq
 # frontend, finsight-web/
-node --test lib/finance.test.ts lib/sse.test.ts lib/insights.test.ts   # Node >= 22.18
+node --test lib/finance.test.ts lib/sse.test.ts lib/insights.test.ts lib/citations.test.ts   # Node >= 22.18
 npm run lint && npm run build
 ```
 

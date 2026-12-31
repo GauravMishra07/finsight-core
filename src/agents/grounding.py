@@ -10,7 +10,9 @@ HEADINGS = ["Executive Summary", "Quantitative Financial Health",
 
 SCALE = {"trillion": 1e12, "tn": 1e12, "t": 1e12, "billion": 1e9, "bn": 1e9, "b": 1e9,
          "million": 1e6, "mm": 1e6, "m": 1e6, "thousand": 1e3, "k": 1e3}
-_DOLLAR = re.compile(r"\$\s?(\d[\d,]*(?:\.\d+)?)\s*(trillion|billion|million|thousand|tn|bn|mm|[tbmk])?\b", re.I)
+# The optional sign covers losses: "$(632,400,000)", "$-119.8 M" (any dash). Values are compared without sign.
+_DOLLAR = re.compile(r"\$\s?(?:[(\-\u2010-\u2015\u2212]\s?)?(\d[\d,]*(?:\.\d+)?)\s*(trillion|billion|million|thousand|tn|bn|mm|[tbmk])?\b", re.I)
+_TIMES = re.compile(r"(\d+(?:\.\d+)?)\s?(?:[x×]|times\b)(?!\w)", re.I)
 _PCT = re.compile(r"(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s?(?:%|percent\b)", re.I)  # "1,120.9 %" too
 
 
@@ -46,7 +48,7 @@ def numeric_grounding(memo: str, financial_metrics: dict, contexts: list[str]) -
     Returns (score, ungrounded figures); score is None when the memo has no figures."""
     series = _metric_values(financial_metrics)
     dollars = [v for vals in series.values() for v in vals]
-    latest = [vals[-1] for vals in series.values()]
+    latest = [vals[-1] for k, vals in series.items() if k not in CREDIT]
     pcts = [a / b * 100 for a, b in permutations(latest, 2) if b]
     pcts += [(b / a - 1) * 100 for vals in series.values() for a, b in combinations(vals, 2) if a]  # any-year growth
     for c in contexts:
@@ -71,13 +73,23 @@ def numeric_grounding(memo: str, financial_metrics: dict, contexts: list[str]) -
 # Words that name a metric in a sentence (labels: risk_analyst.METRICS plus the derived EBITDA and Market Cap).
 ALIASES = {
     "Revenue": ("revenue", "revenues", "sales", "top line", "top-line"),
-    "Net Income": ("net income", "net profit", "net earnings", "net margin", "profit margin"),
+    "Net Income": ("net income", "net profit", "net earnings", "net margin", "profit margin", "net margins", "profit margins",
+                   "net loss", "net losses"),
     "EBITDA": ("ebitda",),
     "Total Assets": ("total assets", "assets", "asset"),
     "Total Liabilities": ("liabilities", "liability", "debt"),
     "Stockholders Equity": ("equity", "net worth", "book value"),
     "Market Cap": ("market cap", "market capitalization", "market value"),
+    "Cash": ("cash",),
+    "Total Debt": ("debt", "borrowings"),
+    "Interest Expense": ("interest expense", "interest", "interest cost"),
+    "Operating Cash Flow": ("operating cash flow", "operating cash flows", "cash flow from operations", "cash from operations"),
+    "Capital Expenditure": ("capital expenditure", "capital expenditures", "capex", "capital spending"),
+    "Free Cash Flow": ("free cash flow", "fcf"),
 }
+# Cash, debt and cash flow (risk_analyst._credit_metrics). Kept out of the "any ratio of anything" pools below: with
+# them in, almost every percentage would match something by chance.
+CREDIT = ("Cash", "Total Debt", "Interest Expense", "Operating Cash Flow", "Capital Expenditure", "Free Cash Flow")
 _YEAR = re.compile(r"\b(?:FY\s?|fiscal\s+(?:year\s+)?)?(20\d\d)\b", re.I)
 # Hypotheticals and proposed terms (covenants, targets) aren't claims about the data, so they aren't checked.
 _SCENARIO = re.compile(r"\b(scenario|stress|sensitivity|hypothetical|assum\w*|simulat\w*|what[- ]if|shock|downside case|"
@@ -133,6 +145,13 @@ def key_ratios(financial_metrics: dict) -> str:
                 lines.append(f"{name}: " + ", ".join(
                     f"FY{y} {v / 100:.2f}x ({v:.1f}%)" if as_x else f"FY{y} {v:.1f}%" for y, v in vals.items()))
 
+    def multiple(name, a, b):
+        if a in s and b in s:
+            vals = [(y, s[a][y], s[b][y]) for y in sorted(s[a]) if y in s[b] and y != "latest"]
+            if vals:
+                lines.append(f"{name}: " + ", ".join(
+                    f"FY{y} {va / vb:.1f}x" if va > 0 and vb > 0 else f"FY{y} not meaningful" for y, va, vb in vals))
+
     def growth(name, a):
         ys = sorted(y for y in s.get(a, {}) if y != "latest")
         vals = [(y0, y1, (s[a][y1] / s[a][y0] - 1) * 100) for y0, y1 in zip(ys, ys[1:]) if s[a][y0]]
@@ -143,8 +162,14 @@ def key_ratios(financial_metrics: dict) -> str:
     ratio("EBITDA margin (EBITDA / Revenue)", "EBITDA", "Revenue")
     ratio("Liabilities / Equity", "Total Liabilities", "Stockholders Equity", as_x=True)
     ratio("Liabilities / Assets", "Total Liabilities", "Total Assets")
+    multiple("Interest coverage (EBITDA / Interest Expense)", "EBITDA", "Interest Expense")
+    multiple("Total Debt / EBITDA", "Total Debt", "EBITDA")
+    ratio("Operating Cash Flow / Total Debt", "Operating Cash Flow", "Total Debt")
     growth("Revenue growth", "Revenue")
     growth("Net income growth", "Net Income")
+    missing = [k for k in CREDIT if k in (financial_metrics or {}) and k not in s]
+    if missing:
+        lines.append("NOT AVAILABLE (say so if you discuss it, never estimate): " + ", ".join(missing))
     return "\n".join(lines) or "Not available."
 
 
@@ -195,7 +220,8 @@ _GROWTH = re.compile(r"\b(grow\w*|grew|ris\w*|rose|fell|fall\w*|declin\w*|increa
 
 def _named(text: str, s: dict) -> list[str]:
     low = _DASHES.sub("-", text.lower())
-    return [k for k, words in ALIASES.items() if k in s and any(
+    names = ALIASES if "Total Debt" not in s else {**ALIASES, "Total Liabilities": ("liabilities", "liability")}
+    return [k for k, words in names.items() if k in s and any(
         re.search(r"\b" + re.escape(w).replace(r"\ ", r"[\s-]+") + r"\b", low) for w in words)]
 
 
@@ -245,18 +271,21 @@ def _candidates(sentence: str, clause: str, kind: str, s: dict) -> list[tuple[st
     return list(dict(out).items())
 
 
-def check_figures(memo: str, financial_metrics: dict, contexts: list[str]) -> tuple[float | None, list[dict]]:
+def check_figures(memo: str, financial_metrics: dict, contexts: list[str],
+                  matches: list | None = None) -> tuple[float | None, list[dict]]:
     """(share of checked $ and % figures that are right, problems). A problem is {raw, sentence, expected}: expected
     lists what the inputs give for the metrics/years its sentence names ([] when nothing supports it at all).
-    Figures in scenario/stress-test sentences are hypothetical, so they're skipped. Score is None with no figures."""
+    Figures in scenario/stress-test sentences are hypothetical, so they're skipped. Score is None with no figures.
+    `matches` collects (end position, label) of each figure that equals a value its sentence names (for citations)."""
     s = _series(financial_metrics)
     # For a figure whose context names no metric: anything in the data, any year. Lenient on purpose: flagging a
     # true number makes the revision delete it, which is worse than letting one through.
     years = sorted({y for v in s.values() for y in v})
-    same_year = [[v.get(y, v.get("latest")) for v in s.values() if v.get(y, v.get("latest"))] for y in years]
+    core = [v for k, v in s.items() if k not in CREDIT]
+    same_year = [[v.get(y, v.get("latest")) for v in core if v.get(y, v.get("latest"))] for y in years]
     pool = {"dollar": [x for v in s.values() for x in v.values()],
             "pct": [a / b * 100 for vals in same_year for a, b in permutations(vals, 2) if b]
-            + [(b / a - 1) * 100 for v in s.values() for a, b in combinations(v.values(), 2) if a]}
+            + [(b / a - 1) * 100 for v in core for a, b in combinations(v.values(), 2) if a]}
     quoted = {"dollar": [v for c in contexts for _, v, _ in dollar_amounts(c)],  # the analysts' own figures
               "pct": [v for c in contexts for _, v, _ in percents(c)]}
 
@@ -274,7 +303,8 @@ def check_figures(memo: str, financial_metrics: dict, contexts: list[str]) -> tu
         if _SCENARIO.search(sentence):
             continue
         checked += 1
-        if near(x, tol, quoted[kind]):
+        in_notes = near(x, tol, quoted[kind])
+        if in_notes and matches is None:
             continue
         # A short list item ("- FY2021: 10.3%") gets its metric from the parent bullet; a full sentence never does,
         # since a neighbouring line's metric would make the hint confidently wrong.
@@ -289,11 +319,15 @@ def check_figures(memo: str, financial_metrics: dict, contexts: list[str]) -> tu
             before = memo[max(0, m.start() - 30):m.start()]
             # "margin above 35%" is about a margin, not any growth rate that happens to exceed 35%
             bound = [v for lbl, v in cands if " / Revenue" in lbl] if "margin" in sentence.lower() else [v for _, v in cands]
-            ok = near(x, tol, [v for _, v in cands]) \
+            equal = [c for c in cands if near(x, tol, [c[1]])]
+            if equal and matches is not None:
+                # The metric itself before a sum that happens to equal it (free cash flow = operating cash flow - capex)
+                matches.append((m.end(), min(equal, key=lambda c: (c[0].split(" (FY")[0] not in s, abs(abs(c[1]) - x)))[0]))
+            ok = bool(equal) or in_notes \
                 or (_AT_LEAST.search(before) and any(abs(v) >= x - tol for v in bound)) \
                 or (_AT_MOST.search(before) and any(abs(v) <= x + tol for v in bound))
         else:
-            ok = near(x, tol, pool[kind])  # the sentence names no metric: anywhere in the data will do
+            ok = in_notes or near(x, tol, pool[kind])  # the sentence names no metric: anywhere in the data will do
         if not ok:
             fmt = (lambda v: f"{v:.1f}%") if kind == "pct" else _money
             # Most likely meaning first: growth when the sentence talks about change, margins when it says
@@ -307,9 +341,41 @@ def check_figures(memo: str, financial_metrics: dict, contexts: list[str]) -> tu
             closest = sorted(cands, key=likely)[:4]
             problems.append({"raw": m.group(0), "sentence": sentence[:240],
                              "expected": [f"{label} = {fmt(v)}" for label, v in closest]})
+    for m in _TIMES.finditer(memo or "") if matches is not None else ():  # "3.1x": cited when it fits, never flagged
+        x, tol = _num(m.group(1), None)
+        sentence = _sentence(memo, m.start())
+        equal = [c[0] for c in _candidates(sentence, _clause(memo, m.start(), sentence), "pct", s)
+                 if " / " in c[0] and abs(abs(c[1]) / 100 - x) <= tol]
+        if equal and not _SCENARIO.search(sentence):
+            matches.append((m.end(), equal[-1]))  # the latest year
     if not checked:
         return None, []
     return (checked - len(problems)) / checked, problems
+
+
+# Topic -> the metrics that could support a claim about it
+_NEEDS = [(re.compile(r"\b(interest coverage|debt[- ]service|service (?:its |the )?debt|debt obligations)\b", re.I),
+           ("Interest Expense", "Operating Cash Flow")),
+          (re.compile(r"\b(cash[- ]flows?|cash generation|cash[- ]generati\w+|cash burn)\b", re.I), ("Operating Cash Flow",)),
+          (re.compile(r"\b(liquidity|cash (?:balance|position|reserves?|on hand))\b", re.I), ("Cash",))]
+_ADMITS = re.compile(r"\b(not|no|un\w+able|unknown|absen\w+|missing|lack\w*|cannot|without|n/a|requir\w*|request\w*|obtain|"
+                     r"provide|monitor\w*|covenant\w*|subject to|should|if)\b", re.I)
+
+
+def missing_data_claims(memo: str, financial_metrics: dict) -> list[str]:
+    """Sentences that judge cash, cash flow or debt service although the data for it is missing and that don't say so.
+    Only for metrics that were looked up and not found: reports without these rows aren't checked."""
+    s = _series(financial_metrics)
+    gone = {k for k in CREDIT if k in (financial_metrics or {}) and k not in s}
+    out = []
+    for topic, needs in _NEEDS if gone else []:
+        if not all(k in gone for k in needs):
+            continue
+        for m in topic.finditer(memo or ""):
+            sentence = _sentence(memo, m.start())
+            if not sentence.startswith("#") and not _ADMITS.search(sentence) and sentence not in out:
+                out.append(sentence)
+    return out
 
 
 def headings_present(memo: str) -> float:

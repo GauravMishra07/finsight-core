@@ -20,7 +20,7 @@ def _run(fail_once_at=None):
             upserts.append((start_index, len(chunks)))
 
     stubs = [
-        (ex.edgar_client, "get_latest_10k_filing", lambda t: (None, SimpleNamespace(accession_no="0000-26-1"))),
+        (ex.edgar_client, "get_latest_10k_filing", lambda t: (None, SimpleNamespace(accession_no="0000-26-1", cik=1, primary_doc="d.htm"))),
         (ex.edgar_client, "get_filing_text", lambda f: "x"),
         (ex.vector_store, "has_document", lambda ns, d: False),
         (ex.vector_store, "upsert_chunks", upsert_chunks),
@@ -42,6 +42,7 @@ def _run(fail_once_at=None):
 def test_every_chunk_indexed_once_and_chunk0_last():
     out, upserts = _run()
     assert out["filing_chunks_indexed"] and out["tenant_id"] == f"TEST__0000-26-1__{ex.INDEX_VERSION}"
+    assert out["filing"]["url"].endswith("/1/0000261/d.htm")  # citations link here
     assert sorted(upserts) == [(s, min(ex.BATCH_SIZE, 500 - s)) for s in range(0, 500, ex.BATCH_SIZE)]
     assert upserts[-1][0] == 0  # the cache check treats chunk_0 as "fully indexed"
 

@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { ChevronDown, Cpu, FlaskConical, Handshake, Layers, Leaf, Lightbulb, Rocket, ShieldCheck, Sparkles, type LucideIcon } from "lucide-react";
+import { Cited } from "./Cite";
 import Markdown from "./Markdown";
 import { spot } from "./Landing";
 import { bullets, group, PIPELINE_THEMES } from "@/lib/insights";
@@ -14,7 +15,7 @@ const SHADE = [1, 0.8, 0.62, 0.48, 0.36, 0.26, 0.18, 0.12];
 /** "Expand Azure AI ..." -> the leading verb in bold, so the cards scan as a list of actions. */
 function Lead({ text }: { text: string }) {
   const m = text.match(/^(\S+)(\s[\s\S]*)$/);
-  return m ? <><strong className="font-semibold text-ink">{m[1]}</strong>{m[2]}</> : <>{text}</>;
+  return m ? <><strong className="font-semibold text-ink">{m[1]}</strong><Cited text={m[2]} /></> : <Cited text={text} />;
 }
 
 export default function Pipeline({ text }: { text: string | null | undefined }) {

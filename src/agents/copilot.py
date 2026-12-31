@@ -10,6 +10,7 @@ from groq import BadRequestError
 from config.llm import chat
 from config.logger import setup_logger
 from config.telemetry import step
+from src.agents.citations import label
 from src.rag.embedder import embedder
 from src.rag.vector_store import vector_store
 
@@ -70,9 +71,11 @@ def search_filing(tenant_id: str, query: str) -> list[str]:
     return [m["metadata"]["text"] for m in matches if m.get("metadata", {}).get("text")]
 
 
-def _run_tool(name: str, args: dict, tenant_id: str, peers: str) -> str:
+def _run_tool(name: str, args: dict, tenant_id: str, peers: str, passages: list[str]) -> str:
     if name == "search_filing" and isinstance(args.get("query"), str) and args["query"].strip():
-        return "\n...\n".join(search_filing(tenant_id, args["query"][:300])) or "No matching passages."
+        found = search_filing(tenant_id, args["query"][:300])
+        passages += [p for p in found if p not in passages]  # numbered on from the prompt's excerpts
+        return "\n...\n".join(label([p], "F", passages.index(p) + 1) for p in found) or "No matching passages."
     if name == "calculate" and isinstance(args.get("expression"), str):
         return calculate(args["expression"])
     if name == "get_peers" and peers:
@@ -80,11 +83,12 @@ def _run_tool(name: str, args: dict, tenant_id: str, peers: str) -> str:
     return f"error: unknown tool or bad arguments for {name}"
 
 
-def answer(messages: list, tenant_id: str, peers: str = "") -> tuple[str, list[str]]:
+def answer(messages: list, tenant_id: str, peers: str = "", passages: list[str] | None = None) -> tuple[str, list[str]]:
     """(answer, tool results). `peers`: compact peer JSON, or "" when the report has none or it's already in the
-    prompt (then get_peers isn't offered). Never runs more than MAX_TOOL_ROUNDS rounds of tool calls."""
+    prompt (then get_peers isn't offered). `passages`: the excerpts in the prompt as [F1], [F2]...; searches add to it. Never runs more than MAX_TOOL_ROUNDS rounds of tool calls."""
     tools = [SEARCH, CALCULATE] + ([PEERS] if peers else [])
     results: list[str] = []
+    passages = [] if passages is None else passages
 
     def final() -> str:
         # No tools declared at all: with tool_choice="none" gpt-oss still tries to call one and Groq rejects it.
@@ -112,7 +116,7 @@ def answer(messages: list, tenant_id: str, peers: str = "") -> tuple[str, list[s
                 args = json.loads(c.function.arguments or "{}")
             except json.JSONDecodeError:
                 args = {}
-            out = _run_tool(c.function.name, args if isinstance(args, dict) else {}, tenant_id, peers)[:MAX_RESULT]
+            out = _run_tool(c.function.name, args if isinstance(args, dict) else {}, tenant_id, peers, passages)[:MAX_RESULT]
             logger.info(f"[Copilot] {c.function.name}({c.function.arguments}) -> {len(out)} chars")
             results.append(out)
             messages.append({"role": "tool", "tool_call_id": c.id, "content": out})

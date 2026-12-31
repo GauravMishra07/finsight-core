@@ -1,6 +1,6 @@
 # tests/test_grounding.py — offline: the critic's figure checks (src/agents/grounding.check_figures, key_ratios).
 # Run: .venv/Scripts/python -m tests.test_grounding
-from src.agents.grounding import check_figures, key_ratios
+from src.agents.grounding import _money, check_figures, key_ratios, missing_data_claims
 
 
 def h(*pairs):
@@ -111,6 +111,45 @@ def test_key_ratios_by_year():
     assert "Liabilities / Equity: FY2022 1.20x (120.0%), FY2026 0.33x (33.3%)" in text
     assert "Revenue growth: FY2022→FY2026 +100.0%" in text
     assert key_ratios({}) == "Not available."
+
+
+D = {**M, "Total Debt": {"value": "$90", "history": [{"fy": "2026", "end": "", "val": 90e9}]},
+     "Cash": {"value": "$20", "history": [{"fy": "2026", "end": "", "val": 20e9}]},
+     "Interest Expense": {"value": "N/A", "history": []}, "Operating Cash Flow": {"value": "N/A", "history": []}}
+
+
+def test_debt_means_total_debt_when_known():
+    assert check_figures("Total debt was $90 billion in 2026.", D, [])[1] == []
+    liabilities = _money(M["Total Liabilities"]["history"][-1]["val"])
+    assert check_figures(f"Debt was {liabilities} in 2026.", D, [])[1]  # liabilities passed off as debt
+    assert check_figures(f"Total liabilities were {liabilities} in 2026.", D, [])[1] == []
+
+
+def test_plural_margins_are_net_margins():
+    # AMC memo: "Net margins remain deeply negative (-13.0% FY2025) despite modest EBITDA improvement" was flagged
+    assert bad("Net margins were 30.0% in 2026 despite EBITDA growth.") == bad("Net margin was 30.0% in 2026 despite EBITDA growth.")
+
+
+def test_negative_amounts_are_checked():
+    loss = {"Net Income": {"value": "$-632,400,000", "history": [{"fy": "2025", "end": "", "val": -632_400_000}]}}
+    assert check_figures("Net income was $(632,400,000).", loss, [])[1] == []
+    assert check_figures("Net income was $\u2011632.4 M.", loss, [])[1] == []
+    assert check_figures("Net income was $(832,400,000).", loss, [])[1]
+
+
+def test_key_ratios_names_missing_data():
+    assert "NOT AVAILABLE (say so if you discuss it, never estimate): Interest Expense, Operating Cash Flow" in key_ratios(D)
+
+
+def test_claims_without_data_are_flagged():
+    # Real memo sentences (KO, INTC, TSLA) written without any cash-flow or interest data
+    for claim in ("The company has ample cash flow to protect senior creditors.", "EBITDA margin shows positive cash generation.",
+                  "Moderate leverage indicates the company can meet near-term debt obligations."):
+        assert missing_data_claims(claim, D) == [claim], claim
+    for fine in ("Cash flow data is not available.", "Request a cash flow statement.", "Liquidity is backed by $20 billion of cash.",
+                 "## Liquidity and debt service"):
+        assert missing_data_claims(fine, D) == [], fine
+    assert missing_data_claims("Strong cash generation.", M) == []  # reports from before these metrics existed
 
 
 if __name__ == "__main__":

@@ -21,7 +21,7 @@ OK = {"ticker": "MSFT", "tenant_id": "MSFT__0000950170-24-087843", "user_query":
 def _stub(calls):
     def answer(req):
         calls.append(req)
-        return "stub answer", []
+        return "stub answer", [], {}
     return answer
 
 

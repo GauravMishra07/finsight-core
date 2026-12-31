@@ -88,7 +88,7 @@ def test_critic_sends_bad_memo_back_once():
     t = telemetry.summary(run)  # the revision is its own node, after the critic's first check
     assert {"underwriter", "critic", "revision"} <= set(t["nodes"])
     assert t["node_start_ms"]["underwriter"] <= t["node_start_ms"]["critic"] <= t["node_start_ms"]["revision"]
-    assert out["final_memo"].endswith("$10 billion.")
+    assert out["final_memo"].endswith("$10 billion [X1].")  # cited once the critic is done
     assert out["verification"] == {"grounding": 1.0, "ungrounded": [], "issues": [], "revisions": 1}
 
 

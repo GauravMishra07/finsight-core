@@ -20,6 +20,7 @@ MIN_CHARS = 50_000       # real 10-Ks are far larger; rejects partial amendments
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
 ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{acc}/{doc}"
+VIEWER_URL = "https://www.sec.gov/cgi-bin/viewer?action=view&cik={cik}&accession_number={acc}&xbrl_type=v"
 
 
 class Company(NamedTuple):
@@ -32,6 +33,12 @@ class Filing(NamedTuple):
     accession_no: str   # with dashes, e.g. 0000320193-24-000123
     primary_doc: str
     cik: int
+
+
+def filing_links(filing: Filing) -> dict:
+    """Pages a reader can open: the 10-K itself and SEC's viewer of its tagged financial statements."""
+    return {"url": ARCHIVE_URL.format(cik=filing.cik, acc=filing.accession_no.replace("-", ""), doc=filing.primary_doc),
+            "viewer": VIEWER_URL.format(cik=filing.cik, acc=filing.accession_no)}
 
 
 def _norm(name: str) -> str:

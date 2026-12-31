@@ -20,6 +20,10 @@ class AgentState(TypedDict):
     upcoming_projects: Optional[str] # NEW: Stores future initiatives
     news: Optional[str]  # DDG headlines, fetched while the extractor runs
     filing_context: Optional[str]  # top-15 10-K chunks for the macro reviewer
+    news_items: Optional[List[Dict[str, Any]]]  # the same headlines as {title, text, url}, for citations
+    filing: Optional[Dict[str, str]]  # {url, viewer}: links to the 10-K on sec.gov
+    passages: Optional[Dict[str, Dict[str, Any]]]  # marker id -> {title, text, url} the macro reviewer could cite; not sent to the UI
+    sources: Optional[Dict[str, Dict[str, Any]]]  # marker id -> {id, title, quote, url} actually cited in the report
     evidence: Optional[List[str]]  # macro reviewer's SEC excerpts + news, for evals; never sent to the UI
 
     

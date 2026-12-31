@@ -230,9 +230,9 @@ def chat_suite(tickers, states, use_judge):
                           chat_history=[], memo_text=s["final_memo"], financial_metrics=s["financial_metrics"],
                           competitors=s.get("competitors") or [])
         run = telemetry.start_run()
-        answer, contexts = await asyncio.to_thread(answer_question, req)
+        answer, contexts, sources = await asyncio.to_thread(answer_question, req)
         # models: a rate-limited answer silently comes from a fallback model, so record who wrote it
-        return {"answer": answer, "contexts": contexts, "models": [c["model"] for c in telemetry.summary(run)["llm"]]}
+        return {"answer": answer, "contexts": contexts, "sources": sources, "models": [c["model"] for c in telemetry.summary(run)["llm"]]}
 
     async def evaluator(inputs, outputs, reference_outputs):
         if inputs["type"] == "off_topic":  # deterministic: the guardrail must give its fixed refusal

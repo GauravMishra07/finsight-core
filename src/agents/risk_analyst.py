@@ -7,6 +7,7 @@ from datetime import date
 
 import requests
 
+from src.agents.grounding import CREDIT
 from src.agents.state import AgentState
 from src.mcp.tools.edgar_client import edgar_client
 from config.settings import settings
@@ -259,10 +260,11 @@ def _get_metrics(ticker: str, fresh: bool = False) -> dict:
     cik = int(company.cik)
     symbol = (getattr(company, "tickers", None) or [None])[0]
     cached = None if fresh else _cache.get(cik)
-    if cached:
+    if cached and "Total Debt" in cached:  # an entry made for a peer has no credit metrics
         return {**cached, "Market Cap": _market_cap(cik, symbol)}
 
     out = _xbrl_metrics(cik)
+    out.update(_credit_metrics(cik, out["Total Assets"]["history"]))
 
     # Fallback: SEC concept API returned nothing (e.g. KO), so read the filing's statement pages
     if all(m["value"] == "N/A" for m in out.values()):
@@ -289,7 +291,9 @@ def peer_metrics(ticker: str, fresh: bool = False):
     m = (None if fresh else _cache.get(cik)) or _xbrl_metrics(cik)
     if not any(v["history"] for v in m.values()):
         return None
-    _cache.set(cik, m)
+    if "Total Debt" not in m:
+        _cache.set(cik, m)
+    m = {k: v for k, v in m.items() if k not in CREDIT}  # peers are compared on size and margins only
     return company.name, {**m, "Market Cap": _market_cap(cik, ticker.strip().upper())}
 
 
@@ -310,17 +314,79 @@ def _xbrl_metrics(cik: int) -> dict:
 
     out = {}
     for label, source, tags, is_flow in METRICS:
-        series = []
+        series, used = [], None
         for tag in tags:
             s = fetched[(tag, is_flow)]
             # Filers switch tags over time (NVDA's RevenueFromContract... stops in 2022), so keep the freshest series.
             if s and (not series or s[-1]["end"] > series[-1]["end"]):
-                series = s
+                series, used = s, tag
         val = series[-1]["val"] if series else None
-        out[label] = {"value": _fmt(val), "source": source, "history": series}
+        out[label] = {"value": _fmt(val), "source": f"{source} (us-gaap:{used})" if series else source, "history": series}
     _fill_liabilities(out, fetched[("StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest", False)])
     out["EBITDA"] = ebitda
     return out
+
+
+# Debt is tagged differently by almost every filer, so it is assembled per fiscal year (see _debt).
+DEBT_TAGS = ["LongTermDebtNoncurrent", "LongTermDebtCurrent", "LongTermDebtAndCapitalLeaseObligations",
+             "LongTermDebtAndCapitalLeaseObligationsCurrent", "LongTermDebt",
+             "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities", "DebtLongtermAndShorttermCombinedAmount",
+             "DebtAndCapitalLeaseObligations", "DebtCurrent", "ShortTermBorrowings", "CommercialPaper"]
+CREDIT_TAGS = {
+    "Cash": (["CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"], False),
+    "Interest Expense": (["InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt"], True),
+    "Operating Cash Flow": (["NetCashProvidedByUsedInOperatingActivities",
+                             "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"], True),
+    "Capital Expenditure": (["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"], True),
+}
+
+
+def _debt(v: dict) -> float | None:
+    """Total debt from one year's tags {tag: value}. Takes the most complete total: understating debt is the
+    dangerous mistake in a credit memo. None when nothing is tagged."""
+    lt, cur, ltl, curl, ltd, incl, combined, all_in, dcur, stb, cp = (v.get(t) for t in DEBT_TAGS)
+    noncurrent = max((x for x in (lt, ltl) if x is not None), default=None)
+    long_term = [x for x in (ltd, incl) if x is not None]
+    long_term += [a + (b or 0) for a, b in ((lt, cur), (ltl, curl)) if a is not None]
+    totals = [x for x in (combined, all_in) if x is not None]
+    if long_term:
+        totals.append(max(long_term) + max(stb or 0, cp or 0))
+    if dcur is not None:  # DebtCurrent already includes short-term borrowings
+        base = noncurrent if noncurrent is not None else ltd  # TSLA tags its non-current part as LongTermDebt
+        totals.append((base or 0) + dcur)
+    return max(totals, default=None)
+
+
+def _credit_metrics(cik: int, assets: list) -> dict:
+    """Cash, debt, interest and cash flow for the balance sheet's fiscal years. A metric with no value for the latest
+    year is N/A as a whole: an old figure would read as the current one."""
+    jobs = [(t, False) for t in DEBT_TAGS] + [(t, flow) for tags, flow in CREDIT_TAGS.values() for t in tags]
+
+    def fetch(job):
+        try:
+            return {p["end"]: p["val"] for p in _fetch_concept(cik, *job)}
+        except Exception as e:
+            logger.warning(f"XBRL fetch failed for {job[0]}: {e}")
+            return {}
+    got = dict(zip([t for t, _ in jobs], pmap(fetch, jobs)))
+
+    def metric(value_at, source):
+        series = [{**p, "val": v} for p in assets if (v := value_at(p["end"])) is not None]
+        if not series or series[-1]["end"] != assets[-1]["end"]:
+            return {"value": "N/A", "source": source + ": not reported for the latest year", "history": []}
+        return {"value": _fmt(series[-1]["val"]), "source": source, "history": series}
+
+    out = {}
+    for name, (tags, _) in CREDIT_TAGS.items():
+        used = [t for t in tags if assets and assets[-1]["end"] in got[t]][:1] or tags[:1]
+        out[name] = metric(lambda end: next((got[t][end] for t in used + tags if end in got[t]), None),
+                           f"SEC XBRL (us-gaap:{used[0]})")
+    out["Total Debt"] = metric(lambda end: _debt({t: got[t][end] for t in DEBT_TAGS if end in got[t]}),
+                               "Derived: SEC XBRL long-term debt + current portion + short-term borrowings")
+    ocf, capex = ({p["end"]: p["val"] for p in out[k]["history"]} for k in ("Operating Cash Flow", "Capital Expenditure"))
+    out["Free Cash Flow"] = metric(lambda end: ocf[end] - capex[end] if end in ocf and end in capex else None,
+                                   "Derived: SEC XBRL operating cash flow - capital expenditure")
+    return {k: out[k] for k in CREDIT}
 
 
 def _fill_liabilities(out: dict, total_equity: list):
@@ -374,6 +440,7 @@ def risk_analyst_node(state: AgentState) -> dict:
     {prompt_metrics(metrics_dict)}
 
     Write a concise, 2-paragraph analysis of their financial health, leverage, and profitability based ONLY on these numbers.
+    Total Liabilities is not debt: only Total Debt is. If a value is N/A, say it is not available and don't assess it.
     Return a single JSON object (not an array) in this format: {{"analysis": "your summary here"}}
     """
 

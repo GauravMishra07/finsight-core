@@ -39,6 +39,12 @@ def underwriter_node(state: AgentState) -> dict:
     1. Base every finding STRICTLY on the facts, metrics, and segments explicitly stated in the provided SEC Context.
     2. DO NOT extrapolate, assume, or bring in external knowledge about the company's other products or divisions (e.g., gaming, personal computing) unless directly mentioned in the excerpt.
     3. If an aspect is not documented in the context, explicitly state that it is not covered.
+    4. Total Liabilities is NOT debt. Say "debt" only for Total Debt, and call liabilities "liabilities".
+    5. Judge liquidity, cash generation and debt service only from Cash, Total Debt, Interest Expense, Operating Cash Flow
+       and Free Cash Flow. If one is N/A, say it is not available. Never compare with a sector, peer or bank standard
+       that the inputs don't give.
+    6. The Macro & Sector Analysis carries source markers such as [F3] or [N2]. Keep each marker right after the
+       statement you take from it. Never invent a marker, and put none on financial figures (they are added later).
 
     Inputs from your team:
     ---
