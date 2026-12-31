@@ -201,7 +201,7 @@ export function LiveCard({ ticker, name, r }: { ticker: string; name: string; r:
     ["Net margin", pct(rev && ni !== null ? ni / rev : null)],
   ];
   return (
-    <Link href={`/report?t=${ticker}`} className={`${slide} block rounded-2xl border border-line bg-surface/90 p-4 text-left shadow-xl backdrop-blur transition active:scale-[0.98]`}>
+    <Link href={`/report?t=${ticker}`} prefetch className={`${slide} block rounded-2xl border border-line bg-surface/90 p-4 text-left shadow-xl backdrop-blur transition active:scale-[0.98]`}>
       <div className="flex items-start justify-between gap-2">
         <div>
           <div className="text-xl font-semibold">{ticker}</div>
@@ -341,7 +341,7 @@ function DemoCard({ ticker, name, r }: { ticker: string; name: string; r: Report
     ["Net margin", pct(rev && ni !== null ? ni / rev : null)],
   ];
   return (
-    <Link href={`/report?t=${ticker}`} onMouseMove={spot} className={`${slide} spotlight group flex flex-col rounded-xl border border-line p-5 transition hover:-translate-y-1 hover:border-accent hover:shadow-xl active:scale-[0.98]`}>
+    <Link href={`/report?t=${ticker}`} prefetch onMouseMove={spot} className={`${slide} spotlight group flex flex-col rounded-xl border border-line p-5 transition hover:-translate-y-1 hover:border-accent hover:shadow-xl active:scale-[0.98]`}>
       <div className="flex items-start justify-between gap-3">
         <div>
           <div className="text-lg font-semibold">{ticker}</div>
@@ -433,7 +433,7 @@ export default function Landing() {
             <Link href="/login?mode=signup" className={primary}>
               Get started<span className="hidden sm:inline"> free</span> <ArrowRight size={16} aria-hidden />
             </Link>
-            <Link href="/report?t=MSFT" className={secondary}>
+            <Link href="/report?t=MSFT" prefetch className={secondary}>
               <span className="sm:hidden">Live demo</span>
               <span className="hidden sm:inline">See a live demo report</span>
             </Link>
