@@ -56,7 +56,11 @@ export default function AnalysisProgress({ ticker, events }: { ticker: string; e
         Usually under a minute; a company&apos;s first run takes longer while its 10-K is embedded.{" "}
         <span className="num whitespace-nowrap">{Math.floor((now - t0) / 1000)} s elapsed</span>.
       </p>
-      {!events.length && <p className="mt-4 text-sm text-muted">Finding the latest 10-K on SEC…</p>}
+      {!events.length && (
+        <p role="status" className="mt-4 text-sm text-muted">
+          {now - t0 < 8000 ? "Finding the latest 10-K on SEC…" : "Waking the server. After a quiet spell the free server takes up to a minute to start."}
+        </p>
+      )}
       <ol className="mt-6 space-y-4" aria-live="polite">
         {ROUNDS.filter((r) => !r.optional || r.agents.some(([k]) => find(k, "start"))).map((r) => (
           <li key={r.label}>

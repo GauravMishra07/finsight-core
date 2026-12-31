@@ -1,8 +1,8 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowRight, ChevronRight, Clock, FileSearch, FileText, LineChart, Search, ShieldCheck, Users } from "lucide-react";
+import { ArrowRight, ChevronRight, Clock, FileSearch, FileText, LineChart, Loader2, Search, ShieldCheck, Users } from "lucide-react";
 import { LiveCard, Rail, spot, useSamples } from "./Landing";
 import MonthlyCost from "@/components/MonthlyCost";
 import VerdictBadge from "@/components/VerdictBadge";
@@ -33,6 +33,7 @@ export default function AppHome({ email }: { email: string }) {
   const router = useRouter();
   const samples = useSamples();
   const [q, setQ] = useState("");
+  const [opening, startOpening] = useTransition(); // true from the click until the report page is on screen
   const [recent, setRecent] = useState<Report[]>([]);
   useEffect(() => {
     setRecent(listReports());
@@ -40,7 +41,7 @@ export default function AppHome({ email }: { email: string }) {
 
   const go = (t: string) => {
     const ticker = t.trim().toUpperCase();
-    if (ticker) router.push(`/report?t=${encodeURIComponent(ticker)}`);
+    if (ticker) startOpening(() => router.push(`/report?t=${encodeURIComponent(ticker)}`));
   };
 
   // The S&P 500 list opens as the user types (matches by ticker or name prefix), or with the full list on a space;
@@ -56,6 +57,7 @@ export default function AppHome({ email }: { email: string }) {
     setQ(t);
     setOpen(false);
     setActive(-1);
+    router.prefetch(`/report?t=${encodeURIComponent(t)}`);
   };
 
   const onKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -141,7 +143,15 @@ export default function AppHome({ email }: { email: string }) {
               aria-disabled={!q.trim()}
               className="flex h-12 items-center justify-center gap-2 rounded-xl bg-accent px-5 font-medium text-white shadow-lg shadow-accent/25 transition hover:opacity-95 active:scale-[0.97] aria-disabled:opacity-50"
             >
-              Generate memo <ArrowRight size={16} aria-hidden />
+              {opening ? (
+                <>
+                  <Loader2 size={16} className="animate-spin" aria-hidden /> Opening…
+                </>
+              ) : (
+                <>
+                  Generate memo <ArrowRight size={16} aria-hidden />
+                </>
+              )}
             </button>
             {shown && (
               <ul
@@ -218,6 +228,7 @@ export default function AppHome({ email }: { email: string }) {
                 <Link
                   key={r.ticker}
                   href={`/report?t=${r.ticker}`}
+                  prefetch
                   onMouseMove={spot}
                   className="spotlight group flex items-center gap-3 rounded-xl border border-line p-4 transition hover:-translate-y-0.5 hover:border-accent hover:shadow-lg active:scale-[0.98]"
                 >

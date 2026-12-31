@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { AlertTriangle, ArrowLeft, Check, Copy, Download, LogIn, MessagesSquare, Printer, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, Copy, Download, Loader2, LogIn, MessagesSquare, Printer, RefreshCw } from "lucide-react";
 import AnalysisProgress, { type ProgressEvent } from "./AnalysisProgress";
 import Competitors from "./Competitors";
 import Copilot, { CHAT_DEFAULT } from "./Copilot";
@@ -34,6 +34,7 @@ export default function ReportView() {
   const router = useRouter();
   const { user, ready } = useUser();
   const uid = user?.id;
+  const known = ready || !!uid; // a returning user is known before the server has confirmed the session
   const [report, setReport] = useState<Report | null>(null);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<ProgressEvent[]>([]);
@@ -91,7 +92,7 @@ export default function ReportView() {
     getSample(ticker).then((s) => {
       if (!live) return;
       if (s && (s.savedAt ?? 0) > (cached?.savedAt ?? 0)) setReport(s);
-      else if (!s && !cached && ready) {
+      else if (!s && !cached && known) {
         if (uid) stop = run();
         else router.replace(`/login?next=${encodeURIComponent(`/report?t=${ticker}`)}`);
       }
@@ -100,12 +101,17 @@ export default function ReportView() {
       live = false;
       stop?.();
     };
-  }, [ticker, run, ready, uid, router]);
+  }, [ticker, run, known, uid, router]);
 
   if (!ticker) return <Empty msg="No ticker given." />;
   if (running) return <AnalysisProgress ticker={ticker} events={progress} />;
   if (error && !report) return <Empty msg={error} retry={run} />;
-  if (!report) return ready ? null : <p className="px-4 py-20 text-center text-sm text-muted">Checking your session…</p>;
+  if (!report)
+    return (
+      <p role="status" className="flex items-center justify-center gap-2 px-4 py-20 text-sm text-muted">
+        <Loader2 size={16} className="animate-spin" aria-hidden /> Opening {ticker}…
+      </p>
+    );
 
   const memo = report.final_memo;
   const accession = report.tenant_id?.split("__")[1];

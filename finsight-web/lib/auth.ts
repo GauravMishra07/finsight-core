@@ -26,15 +26,25 @@ const subs = new Set<() => void>();
 const channel = typeof window !== "undefined" && "BroadcastChannel" in window ? new BroadcastChannel("finsight-auth") : null;
 
 // Not a credential: only lets the page choose "signing you in" over the landing page before /refresh answers
-// (layout.tsx sets data-auth from it before first paint). The cookie decides who is signed in.
+// (layout.tsx sets data-auth from it before first paint), and holds {id, email} so the app opens at once while the
+// server wakes. The cookie decides who is signed in: a 401 clears this, and no API call works without a token.
 export const HINT = "finsight:signed-in";
+
+function hinted(): User | null {
+  try {
+    const u = JSON.parse(localStorage.getItem(HINT) ?? "null");
+    return typeof u?.id === "number" && typeof u.email === "string" ? { id: u.id, email: u.email } : null; // "1" from older versions
+  } catch {
+    return null;
+  }
+}
 
 function apply(s: Session | null, broadcast = true) {
   token = s?.access_token ?? null;
   user = s?.user ?? null;
   known = true;
   try {
-    if (s) localStorage.setItem(HINT, "1");
+    if (s) localStorage.setItem(HINT, JSON.stringify(s.user));
     else localStorage.removeItem(HINT);
     if (s) document.documentElement.dataset.auth = "1";
     else delete document.documentElement.dataset.auth;
@@ -100,6 +110,16 @@ export function refresh(): Promise<boolean | null> {
   return inflight;
 }
 
+/** Like refresh, but the free backend may be asleep (~50 s to wake), so keep trying for a minute. */
+async function wakeSession(): Promise<boolean | null> {
+  for (let i = 0; i < 6 && !token; i++) {
+    const r = await refresh();
+    if (r !== null) return r;
+    await new Promise((f) => setTimeout(f, 10_000));
+  }
+  return token ? true : null;
+}
+
 export const login = (email: string, password: string, remember: boolean) => signIn("/login", { email, password, remember });
 export const googleLogin = (credential: string) => signIn("/google", { credential, remember: true });
 
@@ -136,7 +156,7 @@ export async function resetPassword(tokenFromLink: string, password: string): Pr
 
 /** fetch with the Bearer token; renews once on 401. Throws LOGIN_REQUIRED when there is no session. */
 export async function authFetch(url: string, init: RequestInit = {}): Promise<Response> {
-  if (!token) await refresh();
+  if (!token && (await wakeSession()) === null) throw new Error("Can't reach the server. It may be waking up — try again in a minute.");
   if (!token) throw new Error(LOGIN_REQUIRED);
   const go = (t: string) => fetch(url, { ...init, headers: { ...(init.headers as Record<string, string>), Authorization: `Bearer ${t}` } });
   let res = await go(token);
@@ -150,20 +170,17 @@ export async function authFetch(url: string, init: RequestInit = {}): Promise<Re
 
 export const currentUser = () => user;
 
-/** The signed-in user; `ready` once the first silent login has answered. */
+/** The signed-in user (from the last visit until the server answers); `ready` once the first silent login has answered. */
 export function useUser(): { user: User | null; ready: boolean } {
   const [, render] = useState(0);
   useEffect(() => {
     const f = () => render((n) => n + 1);
     subs.add(f);
-    // The free backend may be asleep (~50 s to wake): keep trying for a minute before showing "signed out".
-    if (!known)
-      void (async () => {
-        for (let i = 0; i < 6 && !known; i++) {
-          if ((await refresh()) !== null) return;
-          await new Promise((r) => setTimeout(r, 10_000));
-        }
-      })();
+    if (!known) {
+      user ??= hinted();
+      void wakeSession();
+    }
+    f(); // the session may have changed between this component's render and its subscription
     return () => void subs.delete(f);
   }, []);
   return { user, ready: known };

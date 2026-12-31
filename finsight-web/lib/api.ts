@@ -45,11 +45,26 @@ export const PRESETS = [
   ["NVDA", "Nvidia"],
 ];
 
-/** Pre-generated report shipped with the site (scripts/build_samples.py), or null. Opens presets instantly while the backend sleeps. */
-export const getSample = (ticker: string): Promise<Report | null> =>
-  fetch(`/samples/${encodeURIComponent(ticker.toUpperCase())}.json`)
-    .then((r) => (r.ok ? (r.json() as Promise<Report>) : null))
-    .catch(() => null);
+const samples = new Map<string, Promise<Report | null>>();
+
+/** Pre-generated report shipped with the site (scripts/build_samples.py), or null. Opens presets instantly while the
+ *  backend sleeps. Fetched once per page load, so a card the home page already filled opens without another request. */
+export function getSample(ticker: string): Promise<Report | null> {
+  const t = ticker.toUpperCase();
+  if (!PRESETS.some(([p]) => p === t)) return Promise.resolve(null);
+  let p = samples.get(t);
+  if (!p) {
+    p = fetch(`/samples/${t}.json`)
+      .then((r) => (r.ok ? (r.json() as Promise<Report>) : null))
+      .catch(() => null)
+      .then((r) => {
+        if (!r) samples.delete(t); // try again next time
+        return r;
+      });
+    samples.set(t, p);
+  }
+  return p;
+}
 
 /** One agent or ingest step starting or finishing, streamed by /analyze/stream (config/telemetry.py:_emit). */
 export type Progress = { name: string; kind: "node" | "step"; status: "start" | "end"; ms?: number };

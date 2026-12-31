@@ -31,7 +31,7 @@ export default function PrivacyPage() {
 
       <h2>What stays in your browser</h2>
       <p>
-        Your recent reports and copilot chats are saved in your browser&apos;s local storage, under your account. They are not uploaded to
+        Your email address (while you are signed in), recent reports and copilot chats are saved in your browser&apos;s local storage, under your account. They are not uploaded to
         our database. Clearing your browser data removes them.
       </p>
 
