@@ -1,7 +1,17 @@
 // Run: node --test lib/finance.test.ts   (Node >= 22.18 strips the types)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { apportion, byYear, cagr, latest, markFigures, parseMoney, peerRow, ratios, trend, UNTRACED, verdictFromMemo, yoy, type Metrics } from "./finance.ts";
+import { apportion, avgCost, byYear, cagr, costUsd, latest, markFigures, monthsToShow, parseMoney, peerRow, ratios, trend, UNTRACED, verdictFromMemo, yoy, type Metrics } from "./finance.ts";
+
+test("monthly costs always show this month and the last, across a new year", () => {
+  const row = (month: string, memos: number, cost_usd: number) => ({ month, memos, cost_usd, tokens: 0 });
+  const got = monthsToShow({ month: "2027-01", months: [row("2027-01", 10, 0.08), row("2026-11", 4, 0.02)] });
+  assert.deepEqual(got.map((m) => [m.month, m.memos]), [["2027-01", 10], ["2026-12", 0], ["2026-11", 4]]);
+  assert.equal(avgCost(got[0]), 0.008);
+  assert.equal(avgCost(got[1]), 0);
+  assert.equal(costUsd(0.0138), "$0.0138");
+  assert.equal(costUsd(80000), "$80,000.00");
+});
 
 test("parseMoney handles Python's formats", () => {
   assert.equal(parseMoney("$1,234"), 1234);

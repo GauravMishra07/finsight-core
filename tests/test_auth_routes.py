@@ -15,6 +15,7 @@ import time
 from config import cache, db
 from config.cache import RateLimiter, RedisRateLimiter, SharedCache
 from config.settings import settings
+from src import usage
 from src.auth import routes, security as sec
 
 URL = os.environ.get("TEST_DATABASE_URL", "")
@@ -40,7 +41,7 @@ def _reset_state():
     cache._redis, cache._down_until = None, 0.0
     with psycopg.connect(URL, autocommit=True) as c:
         c.execute(open("db/schema.sql", encoding="utf-8").read())
-        c.execute("truncate users, refresh_tokens, password_resets restart identity cascade")
+        c.execute("truncate users, refresh_tokens, password_resets, memo_costs restart identity cascade")
     for name in ("login_ip", "login_fail", "signup_ip", "forgot_ip", "forgot_email", "reset_ip", "refresh_ip"):
         old = getattr(routes, name)
         setattr(routes, name, RateLimiter(old.limit, old.window))
@@ -292,6 +293,29 @@ def test_missing_tables_is_a_503():
         assert r.status_code == 503, r.text
     finally:
         _sql("alter table users_away rename to users")
+
+
+
+def test_memo_costs_by_month():
+    _reset_state()
+    _app()
+    a, b = [r[0] for r in _sql("insert into users (email) values ('a@x.com'), ('b@x.com') returning id")]
+    call = {"node": "underwriter", "model": "m", "input": 10, "output": 5, "cost": 0.004, "fallback": True, "ms": 1}
+    t = {"cost_usd": 0.004, "tokens": {"input": 10, "output": 5}, "llm": [call]}
+    for user in (a, a, a, a, b):
+        usage.record_memo(user, "KO", t)
+    # a's memos: two now, one just before this month (UTC), one 13 months back (outside the window)
+    ids = [r[0] for r in _sql("select id from memo_costs where user_id = %s order by id", a)]
+    start = "date_trunc('month', now() at time zone 'utc') at time zone 'utc'"
+    _sql(f"update memo_costs set created_at = {start} - interval '1 second' where id = %s", ids[0])
+    _sql(f"update memo_costs set created_at = {start} - interval '13 months' where id = %s", ids[1])
+    out = usage.memo_costs(a)
+    assert [(m["memos"], m["cost_usd"], m["tokens"]) for m in out["months"]] == [(2, 0.008, 30), (1, 0.004, 15)]
+    assert out["months"][0]["month"] == out["month"] > out["months"][1]["month"]
+    assert len(out["memos"]) == 2 and out["memos"][0]["calls"] == [{k: call[k] for k in usage.CALL_KEYS}]
+    _sql("delete from users where id = %s", a)  # deleting the account deletes its costs
+    assert usage.memo_costs(a)["months"] == [] and len(usage.memo_costs(b)["memos"]) == 1
+    usage.record_memo(a, "KO", t)  # fails (no such user) without raising
 
 
 if __name__ == "__main__":

@@ -305,7 +305,7 @@
       {"id": "amc-r1", "type": "retrieval", "question": "How much does AMC owe under its theatre leases?", "reference": "About $4.0 billion of discounted rental payments under operating leases as of December 31, 2025.", "evidence": "$4.0 billion of discounted rental payments under operating leases"},
       {"id": "amc-r2", "type": "retrieval", "question": "How many of AMC's US theatres have recliner seats?", "reference": "368 U.S. theatres, about 3,658 screens or 51.7% of U.S. screens.", "evidence": "recliner seating in 368 U.S. theatres"},
       {"id": "amc-x1", "type": "retrieval", "question": "How much revenue does AMC make in the United Kingdom?", "reference": "$428.5 million in 2025, against $408.8 million in 2024.", "evidence": "United Kingdom 428.5 408.8 400.9"},
-      {"id": "amc-x2", "type": "retrieval", "question": "Are AMC shareholders suing the company?", "reference": "Two putative stockholder class actions were filed in the Delaware Chancery Court alleging breach of fiduciary duty.", "evidence": "Two putative stockholder class actions were filed in the Delaware Chancery Court"}
+      {"id": "amc-x2", "type": "retrieval", "question": "Are AMC shareholders suing the company?", "reference": "Yes. Two putative stockholder class actions were filed in the Delaware Chancery Court alleging breach of fiduciary duty, and a purported securities class action (Simons v. AMC Entertainment Holdings) was filed in New York federal court on October 31, 2025 by a former holder of AMC Preferred Equity Units.", "evidence": "Two putative stockholder class actions were filed in the Delaware Chancery Court"}
     ]
   },
   {

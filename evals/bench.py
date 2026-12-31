@@ -66,7 +66,7 @@ def run_memos(arm, tickers, runs, gap):
             print(f"[{arm}] memo {t} run {i} ({'cold' if i == 0 else 'warm'})...", flush=True)
             row = {"kind": "memo", "ticker": t, "run": i, "sha": _sha(), "ts": datetime.now(timezone.utc).isoformat()}
             try:
-                state = api.generate_memo(api.AnalyzeRequest(ticker=t))
+                state = api.generate_memo(api.AnalyzeRequest(ticker=t), user={"id": None})
                 row.update(ok=True, telemetry=state["telemetry"], errors=len(state.get("errors") or []))
             except HTTPException as e:
                 row.update(ok=False, error=str(e.detail)[:300])

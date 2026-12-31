@@ -125,6 +125,19 @@ def test_debt_means_total_debt_when_known():
     assert check_figures(f"Total liabilities were {liabilities} in 2026.", D, [])[1] == []
 
 
+def test_direction_of_a_change_is_checked():
+    # INTC memo: "a 0.5% rebound" passed although revenue fell 0.5%
+    R = {"Revenue": {"value": "$52.853", "history": [{"fy": "2023", "end": "", "val": 54.228e9}, {"fy": "2024", "end": "", "val": 53.101e9},
+                                                     {"fy": "2025", "end": "", "val": 52.853e9}]}}
+    wrong = check_figures("Revenue saw a 0.5% rebound in FY2025.", R, [])[1]
+    assert wrong[0]["expected"] == ["Revenue growth FY2024→FY2025 = -0.5%"]
+    for fine in ("Revenue fell 0.5% in FY2025.", "Revenue growth was -0.5% in FY2025.", "Revenue fell 0.5% after rising earlier.",
+                 "Revenue changed by 0.5% in FY2025."):
+        assert check_figures(fine, R, [])[1] == [], fine
+    loss = {"Net Income": {"value": "$-2", "history": [{"fy": "2024", "end": "", "val": -1e9}, {"fy": "2025", "end": "", "val": -2e9}]}}
+    assert check_figures("The net loss fell 100% in FY2025.", loss, [])[1] == []  # signs mean nothing for losses
+
+
 def test_plural_margins_are_net_margins():
     # AMC memo: "Net margins remain deeply negative (-13.0% FY2025) despite modest EBITDA improvement" was flagged
     assert bad("Net margins were 30.0% in 2026 despite EBITDA growth.") == bad("Net margin was 30.0% in 2026 despite EBITDA growth.")

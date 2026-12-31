@@ -214,6 +214,20 @@ export function apportion(parts: number[], total: number): number[] {
   return out;
 }
 
+/** A memo cost in dollars: four decimals below $1, because one memo costs about a cent. */
+export const costUsd = (n: number) => `$${n >= 1 ? n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : n.toFixed(4)}`;
+
+export type MonthCost = { month: string; memos: number; cost_usd: number; tokens: number }; // month: "2026-12"
+export const avgCost = (m: MonthCost) => (m.memos ? m.cost_usd / m.memos : 0);
+
+/** This month, last month (both always there, zero when nothing ran), then older months that had memos. */
+export function monthsToShow({ month, months }: { month: string; months: MonthCost[] }): MonthCost[] {
+  const [y, m] = month.split("-").map(Number);
+  const last = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
+  const get = (k: string) => months.find((x) => x.month === k) ?? { month: k, memos: 0, cost_usd: 0, tokens: 0 };
+  return [get(month), get(last), ...months.filter((x) => x.month < last)];
+}
+
 export const UNTRACED = "#finsight-untraced";
 
 /** Wraps each figure the critic couldn't trace (exactly as written in the memo) in a Markdown link to UNTRACED,
