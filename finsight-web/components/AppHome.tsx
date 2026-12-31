@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowRight, ChevronRight, Clock, FileSearch, FileText, LineChart, Search, ShieldCheck, Users } from "lucide-react";
 import { LiveCard, Rail, spot, useSamples } from "./Landing";
+import MonthlyCost from "@/components/MonthlyCost";
 import VerdictBadge from "@/components/VerdictBadge";
 import { PRESETS } from "@/lib/api";
 import { listReports } from "@/lib/store";
@@ -82,7 +83,10 @@ export default function AppHome({ email }: { email: string }) {
           }}
           aria-hidden
         />
-        <div className="mx-auto max-w-5xl px-4 pb-10 pt-8 text-center sm:pb-16 sm:pt-16">
+        <div className="flex justify-end px-4 pt-4 sm:absolute sm:right-2 sm:top-2 sm:z-10">
+          <MonthlyCost />
+        </div>
+        <div className="mx-auto max-w-5xl px-4 pb-10 pt-5 text-center sm:pb-16 sm:pt-16">
           <p className="mx-auto inline-flex max-w-full items-center gap-2 rounded-full border border-line bg-surface/80 px-3 py-1 text-xs font-medium text-ink-2 backdrop-blur">
             <span className="pulse-dot size-1.5 shrink-0 rounded-full bg-good" aria-hidden />
             <span className="truncate">Signed in as {email}</span>

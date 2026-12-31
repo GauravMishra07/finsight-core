@@ -1,5 +1,5 @@
 import { stripMarkers } from "./citations";
-import type { Metrics, Report, Sources } from "./finance";
+import type { LlmCall, Metrics, MonthCost, Report, Sources } from "./finance";
 import { parseSSE } from "./sse";
 import { authFetch } from "./auth";
 
@@ -103,6 +103,14 @@ export function analyze(ticker: string, fresh = false, onProgress?: (e: Progress
   if (onProgress) job.listeners.add(onProgress);
   return job.p;
 }
+
+/** What the signed-in user's memos cost: totals by month, and this month's latest memos call by call (src/usage.py). */
+export type MonthlyCosts = {
+  month: string;
+  months: MonthCost[];
+  memos: { id: number; ticker: string; at: string; cost_usd: number; tokens: number; calls: Pick<LlmCall, "node" | "model" | "input" | "output" | "cost" | "fallback">[] }[];
+};
+export const monthlyCosts = () => call<MonthlyCosts>(`${BASE}/costs`, { method: "GET" }, 90_000);
 
 export function chat(report: Report, history: ChatMsg[], query: string) {
   return call<{ answer: string; sources?: Sources }>(

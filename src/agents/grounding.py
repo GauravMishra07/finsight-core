@@ -215,7 +215,20 @@ def _parent(memo: str, start: int, s: dict) -> str:
 
 _DASHES = re.compile(r"[\u2010-\u2015\u2212]")  # models write "net‑income" with non-breaking or en dashes
 _GROWTH = re.compile(r"\b(grow\w*|grew|ris\w*|rose|fell|fall\w*|declin\w*|increas\w*|decreas\w*|chang\w*|up|down|"
-                     r"yoy|year[- ]over[- ]year|cagr|doubl\w*|contract\w*|expan\w*)\b", re.I)
+                     r"yoy|year[- ]over[- ]year|cagr|doubl\w*|contract\w*|expan\w*|rebound\w*)\b", re.I)
+
+_ROSE = re.compile(r"\b(grew|growth of|rose|ris(?:es?|ing)|increas\w*|rebound\w*|climb\w*|jump\w*|surg\w*)\b", re.I)
+_FELL = re.compile(r"\b(fell|fall(?:s|ing)?|declin\w*|decreas\w*|drop\w*|shr[aiu]nk\w*|contracted)\b", re.I)
+
+
+def _wrong_way(clause: str, equal: list[tuple[str, float]], s: dict) -> bool:
+    """"A 0.5% rebound" when revenue fell 0.5%: the figure only fits a change in the opposite direction. Not judged
+    when the clause says both or neither, or when a value is negative (a loss that "grew" has a falling net income)."""
+    rose, fell = bool(_ROSE.search(clause)), bool(_FELL.search(clause))
+    if rose == fell or not equal:
+        return False
+    return all(" growth FY" in lbl and (v < 0) == rose and v and min(s[lbl.split(" growth FY")[0]].values()) > 0
+               for lbl, v in equal)
 
 
 def _named(text: str, s: dict) -> list[str]:
@@ -320,6 +333,10 @@ def check_figures(memo: str, financial_metrics: dict, contexts: list[str],
             # "margin above 35%" is about a margin, not any growth rate that happens to exceed 35%
             bound = [v for lbl, v in cands if " / Revenue" in lbl] if "margin" in sentence.lower() else [v for _, v in cands]
             equal = [c for c in cands if near(x, tol, [c[1]])]
+            if kind == "pct" and _wrong_way(_clause(memo, m.start(), sentence), equal, s):
+                problems.append({"raw": m.group(0), "sentence": sentence[:240],
+                                 "expected": [f"{label} = {v:+.1f}%" for label, v in equal[:4]]})
+                continue
             if equal and matches is not None:
                 # The metric itself before a sum that happens to equal it (free cash flow = operating cash flow - capex)
                 matches.append((m.end(), min(equal, key=lambda c: (c[0].split(" (FY")[0] not in s, abs(abs(c[1]) - x)))[0]))

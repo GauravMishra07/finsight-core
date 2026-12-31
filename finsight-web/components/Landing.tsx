@@ -468,7 +468,7 @@ export default function Landing() {
             [<>~<CountUp to={36} suffix="s" /></>, <>~<CountUp to={36} suffix=" s" /></>, "per memo", "median time per memo in our benchmark"],
             [<CountUp key="y" to={5} suffix="y" />, <CountUp key="y" to={5} suffix=" years" />, "audited data", "of audited SEC financials per company"],
             [<CountUp key="a" to={6} suffix="" />, <CountUp key="a" to={6} suffix=" agents" />, "AI agents", "research, write and check each report"],
-            ["<1¢", "< $0.01", "per memo", "model cost per memo"],
+            ["~1¢", "~1¢", "per memo", "typical model cost per memo"],
           ].map(([v, wide, short, long]) => (
             <div key={long as string}>
               <dt className="sr-only">{long}</dt>

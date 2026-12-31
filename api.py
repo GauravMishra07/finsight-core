@@ -31,6 +31,7 @@ from config.logger import setup_logger
 from config import telemetry
 from config.cache import TTLCache, RateLimiter
 from src.auth.routes import router as auth_router, current_user
+from src.usage import memo_costs, record_memo
 
 logger = setup_logger(__name__)
 
@@ -144,7 +145,7 @@ def generate_memo(request: AnalyzeRequest, user: dict = Depends(current_user)):
     """Triggers the LangGraph multi-agent pipeline."""
     _take_slot()
     try:
-        return _analyze(request)
+        return _analyze(request, user["id"])
     finally:
         _analyze_slot.release()
 
@@ -158,7 +159,7 @@ def generate_memo_stream(request: AnalyzeRequest, user: dict = Depends(current_u
 
     def work():
         try:
-            q.put({"type": "result", "report": _analyze(request, q)})
+            q.put({"type": "result", "report": _analyze(request, user["id"], q)})
         except HTTPException as e:
             q.put({"type": "error", "status": e.status_code, "detail": e.detail})
         finally:
@@ -182,7 +183,7 @@ def generate_memo_stream(request: AnalyzeRequest, user: dict = Depends(current_u
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
-def _analyze(request: AnalyzeRequest, events: queue.Queue | None = None) -> dict:
+def _analyze(request: AnalyzeRequest, user_id: int | None, events: queue.Queue | None = None) -> dict:
     run = telemetry.start_run()
     run.events = events
     try:
@@ -216,6 +217,8 @@ def _analyze(request: AnalyzeRequest, events: queue.Queue | None = None) -> dict
             if not final_state.get("final_memo"):
                 logger.error(f"No memo for {ticker}: {final_state.get('errors')}")
                 raise HTTPException(status_code=500, detail="The memo could not be generated. Please try again.")
+            if user_id:  # none for scripts; in the background, so a sleeping database can't hold up the report
+                threading.Thread(target=record_memo, args=(user_id, ticker, final_state["telemetry"]), daemon=True).start()
             final_state.pop("raw_filing_text", None)  # ~50 KB the UI never uses
             final_state.pop("evidence", None)  # eval-only context, ~20 KB
             final_state.pop("filing_context", None)  # macro inputs, already inside evidence
@@ -369,6 +372,16 @@ def _answer(request: ChatRequest) -> tuple[str, list[str], dict]:
     # With peers in play a percentage could match this company's ratios by chance, so only dollar figures are cited.
     answer, figures = cite_figures(answer, request.financial_metrics, dollars_only=bool(all_peers) and bool(peers))
     return answer, contexts, {**sources, **figures}
+
+
+@app.get("/api/v1/costs")
+def monthly_costs(user: dict = Depends(current_user)):
+    """The signed-in user's memo costs by month, with the model and cost of each LLM call (src/usage.py)."""
+    try:
+        return memo_costs(user["id"])
+    except Exception:
+        logger.exception("cost history failed")
+        raise HTTPException(status_code=503, detail="Cost history is unavailable right now. Please try again shortly.")
 
 
 @app.post("/api/v1/chat")

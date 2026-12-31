@@ -24,7 +24,7 @@ def main(tickers: list[str]) -> int:
     for t in tickers:
         start = time.time()
         try:
-            report = generate_memo(AnalyzeRequest(ticker=t))
+            report = generate_memo(AnalyzeRequest(ticker=t), user={"id": None})
         except HTTPException as e:
             print(f"{t}: FAILED ({e.detail})")
             failed.append(t)

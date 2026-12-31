@@ -6,7 +6,7 @@ export const metadata: Metadata = {
   description: "What FinSight stores about you, why, and how to delete it.",
 };
 
-const UPDATED = "13 December 2026";
+const UPDATED = "31 December 2026";
 const CONTACT = "gauravmish07@gmail.com";
 
 export default function PrivacyPage() {
@@ -16,7 +16,7 @@ export default function PrivacyPage() {
       <p className="text-sm text-muted">Last updated {UPDATED}</p>
       <p>
         FinSight is a personal project that drafts credit research from public SEC filings. This page explains what it stores about
-        you and why. The short version: an email address, a password hash and your login sessions. Nothing is sold or shared for advertising.
+        you and why. The short version: an email address, a password hash, your login sessions and what each memo cost to run. Nothing is sold or shared for advertising.
       </p>
 
       <h2>What we store</h2>
@@ -25,6 +25,7 @@ export default function PrivacyPage() {
         <li><strong>Your password:</strong> only as an Argon2id hash. The password itself is never stored and can&apos;t be read back.</li>
         <li><strong>Google sign-in:</strong> if you use it, Google tells us your email address and a Google account ID. We don&apos;t receive your contacts, files or anything else from your Google account.</li>
         <li><strong>Login sessions:</strong> for each signed-in device, a hashed session token, the browser&apos;s user-agent string and the IP address, so sessions can be signed out and misuse can be spotted.</li>
+        <li><strong>Memo costs:</strong> for each memo you generate, the company ticker, the time, and the AI models, tokens and cost it used, so we can show your monthly cost. The memo itself is not stored.</li>
         <li><strong>Password reset requests:</strong> a hashed one-time token that expires after 30 minutes.</li>
       </ul>
 
@@ -62,7 +63,7 @@ export default function PrivacyPage() {
       <h2>Your choices</h2>
       <p>
         You can ask to see or delete your data at any time by emailing the address below from the email on your account. Deleting the
-        account removes your account, sessions and reset tokens.
+        account removes your account, sessions, reset tokens and memo costs.
       </p>
 
       <h2>Not investment advice</h2>

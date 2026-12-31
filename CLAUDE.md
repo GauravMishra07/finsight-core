@@ -30,7 +30,7 @@ Three LangGraph supersteps, (extractor + filing search ∥ news) → (risk_analy
 - **critic** (`src/agents/critic.py`, no LLM): `grounding.check_figures`, at most `MAX_REVISIONS` (2). Add every real false positive as a case in `tests/test_grounding.py`.
 
 ## API (`api.py`)
-- `GET /health` (wake-up ping: keep it free of work), `POST /api/v1/analyze` (sync, 60–150 s), `/analyze/stream` (SSE), `/chat`. The last three need a Bearer token (`Depends(current_user)`; tests use `app.dependency_overrides`). 500s carry a generic message; details go to the log only.
+- `GET /health` (wake-up ping: keep it free of work), `POST /api/v1/analyze` (sync, 60–150 s), `/analyze/stream` (SSE), `/chat`, `GET /costs`. All but `/health` need a Bearer token (`Depends(current_user)`; tests use `app.dependency_overrides`). 500s carry a generic message; details go to the log only.
 - Copilot answers only about the report's company and its peers, else exactly `api.refusal(ticker)`. After its tool rounds it answers with **no tools declared** (gpt-oss ignores `tool_choice="none"`). Each round resends ~3k tokens: mind the 8k TPM free limit.
 - Wrap new I/O in `@step("name")` and keep all LLM calls in `config/llm.py:chat`, or telemetry won't measure them. Update `telemetry.PRICES` when Groq changes prices.
 - Changing response shapes means updating `finsight-web/lib/finance.ts` (types) and `lib/api.ts`.
@@ -38,6 +38,7 @@ Three LangGraph supersteps, (extractor + filing search ∥ news) → (risk_analy
 ## Accounts (`src/auth/`, schema `db/schema.sql`)
 - Access token only in JS memory; refresh token in HttpOnly cookie `rt`, reached through the Vercel rewrite in `finsight-web/vercel.json` (first-party cookie). Every auth route requires `X-Requested-With: fetch` (CSRF).
 - Argon2id at 19 MiB, at most 2 hashes at once: the 64 MiB default would OOM Render.
+- `memo_costs` (`src/usage.py`): one row per finished memo a user ran, for the home page's Monthly cost panel. After changing `db/schema.sql`, run `scripts.migrate` on Neon before deploying.
 - Password rules: `NewPassword` in `routes.py` and `PASSWORD_PATTERN` in `lib/auth.ts`; change both.
 - Scale-proof scripts and `loadtest/login.js`: never against production.
 

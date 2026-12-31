@@ -37,3 +37,15 @@ create table if not exists password_resets (
   used_at    timestamptz
 );
 create index if not exists password_resets_user_idx on password_resets (user_id);
+
+-- One row per finished memo run, for the monthly cost panel. A report served from the cache costs nothing: no row.
+create table if not exists memo_costs (
+  id         bigint generated always as identity primary key,
+  user_id    bigint not null references users(id) on delete cascade,
+  ticker     text not null,
+  cost_usd   numeric(12, 6) not null,              -- at Groq list price (config/telemetry.py:PRICES)
+  tokens     integer not null,
+  calls      jsonb not null,                       -- [{node, model, input, output, cost, fallback}] per LLM call
+  created_at timestamptz not null default now()
+);
+create index if not exists memo_costs_user_idx on memo_costs (user_id, created_at);
