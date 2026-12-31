@@ -80,3 +80,7 @@ npm run lint && npm run build
 - `golden.json` is pinned to a filing accession per ticker; refresh the references when the runner warns of a newer 10-K.
 - ~10k Groq tokens per memo: mind the free 200k/day.
 - `evals/metrics.py:verdict_from_memo` is a port of `lib/finance.ts:verdictFromMemo`; change both together.
+
+## Lessons
+- Before suggesting or adding any service, tool, scheduled job or dependency, check how the project already handles that need: grep the code, `docs/` and config, and ask the user about outside dashboards you can't see. Say what exists today first, and suggest something new only for a gap it leaves, so two things never do the same work.
+- Keep-awake is already handled: UptimeRobot (monitor `finsight-backend`) pings `/health` every 7 minutes, so Render doesn't sleep. Don't add another pinger (QStash, cron, GitHub Actions); check that monitor first if the server seems asleep.
