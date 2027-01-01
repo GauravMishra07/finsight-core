@@ -37,6 +37,7 @@ Three LangGraph supersteps, (extractor + filing search ∥ news) → (risk_analy
 
 ## Accounts (`src/auth/`, schema `db/schema.sql`)
 - Access token only in JS memory; refresh token in HttpOnly cookie `rt`, reached through the Vercel rewrite in `finsight-web/vercel.json` (first-party cookie). Every auth route requires `X-Requested-With: fetch` (CSRF).
+- `localStorage` `finsight:signed-in` holds the last user's {id, email} so pages open before the session check answers: `useUser().user` may be unconfirmed until `ready`. Only the cookie and token grant access; a 401 clears it.
 - Argon2id at 19 MiB, at most 2 hashes at once: the 64 MiB default would OOM Render.
 - `memo_costs` (`src/usage.py`): one row per finished memo a user ran, for the home page's Monthly cost panel. After changing `db/schema.sql`, run `scripts.migrate` on Neon before deploying.
 - Password rules: `NewPassword` in `routes.py` and `PASSWORD_PATTERN` in `lib/auth.ts`; change both.
@@ -51,6 +52,7 @@ Three LangGraph supersteps, (extractor + filing search ∥ news) → (risk_analy
 ## Frontend rules
 - Everything is a client component. Static export: no API routes, no server actions, no `next/image` optimisation.
 - Navigation must work before hydration (a cold or slow load can take seconds): use `Link` (an `<a>`), not a `<button>` calling `router.push`; forms get a real `action` + input `name` and a non-`disabled` submit button (`aria-disabled` instead; a disabled default button blocks Enter). The home page's preset chips and search follow this.
+- Links to `/report?t=...` need `prefetch`, or every click downloads the page again before anything changes on screen. `getSample` fetches only `PRESETS`, once per page load.
 - All finance math is in `lib/finance.ts`. Charts use only `var(--s1)`/`var(--s2)`; status colours always come with an icon and a label; no dual-axis charts.
 - Run details: every list of parts must add up to its total on screen (`apportion`). Never call LangSmith from the browser.
 - `public/landing/` screenshots are real captures of the sample reports: retake them when the report UI changes. Keep `scripts.build_samples` `PRESETS` in sync with `lib/api.ts`.
@@ -77,6 +79,7 @@ npm run lint && npm run build
 
 ## Evals (`evals/`, excluded from the Render image)
 `python -m evals.run_evals --suite memo|chat|retrieval|all [--no-judge] [--no-upload]`; offline checks: `python -m evals.test_metrics`. Deps in `evals/requirements-eval.txt` (never add ragas/openai to `requirements.txt`). See README "Evals".
+- Targets, scores and next steps are in `evaluation_progress.md` (local, git-ignored): read it before eval work, update it after. Big Groq runs (the chat suite) only when the user says so: the live app shares the quota.
 - `golden.json` is pinned to a filing accession per ticker; refresh the references when the runner warns of a newer 10-K.
 - ~10k Groq tokens per memo: mind the free 200k/day.
 - `evals/metrics.py:verdict_from_memo` is a port of `lib/finance.ts:verdictFromMemo`; change both together.
@@ -84,3 +87,4 @@ npm run lint && npm run build
 ## Lessons
 - Before suggesting or adding any service, tool, scheduled job or dependency, check how the project already handles that need: grep the code, `docs/` and config, and ask the user about outside dashboards you can't see. Say what exists today first, and suggest something new only for a gap it leaves, so two things never do the same work.
 - Keep-awake is already handled: UptimeRobot (monitor `finsight-backend`) pings `/health` every 7 minutes, so Render doesn't sleep. Don't add another pinger (QStash, cron, GitHub Actions); check that monitor first if the server seems asleep.
+- Ask before sending any request to the live Render backend, even a health check.
