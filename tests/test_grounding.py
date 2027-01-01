@@ -119,6 +119,7 @@ D = {**M, "Total Debt": {"value": "$90", "history": [{"fy": "2026", "end": "", "
 
 
 def test_debt_means_total_debt_when_known():
+    # the hint names what the figure really is, so the label gets fixed
     assert check_figures("Total debt was $90 billion in 2026.", D, [])[1] == []
     liabilities = _money(M["Total Liabilities"]["history"][-1]["val"])
     assert check_figures(f"Debt was {liabilities} in 2026.", D, [])[1]  # liabilities passed off as debt
@@ -163,6 +164,23 @@ def test_claims_without_data_are_flagged():
                  "## Liquidity and debt service"):
         assert missing_data_claims(fine, D) == [], fine
     assert missing_data_claims("Strong cash generation.", M) == []  # reports from before these metrics existed
+
+
+
+def test_right_figures_are_not_replaced():
+    # INTC and AMC memos, 2027-01-01: the critic didn't recognise these right figures, and its hint made the writer
+    # replace 20.8% by 2.3% (an interest / debt ratio) and total assets of $8.02 B by $2.3 B (a change in revenue)
+    hist = lambda v: {"value": f"${v}", "history": [{"fy": "2025", "end": "", "val": v}]}
+    intc = {"Total Debt": hist(46.585e9), "Operating Cash Flow": hist(9.697e9), "Interest Expense": hist(1.09e9), "EBITDA": hist(8.543e9),
+            "Market Cap": {"value": "$295,088,800,000", "history": [], "source": "5,315,000,000 shares (SEC) x $55.52 (INTC, Yahoo Finance)"}}
+    for fine in ("OCF comfortably covers interest (interest coverage 7.8x) relative to total debt (OCF/Total Debt = 20.8%).",
+                 "| **Market Cap** | $295,088,800,000 | 5,315,000,000 shares @ $55.52 |"):
+        assert check_figures(fine, intc, [])[1] == [], fine
+    amc = {"Total Assets": hist(8.0178e9), "Total Liabilities": hist(9.9126e9), "Revenue": hist(4.8489e9)}
+    assert check_figures("Liabilities exceed assets, **$9.91 B vs. $8.02 B**).", amc, [])[1] == []
+    # A name we don't know: say what the figure is instead of offering only other values
+    odd = check_figures("Cash generation against interest-bearing debt was 20.8%.", intc, [])[1]
+    assert odd[0]["known_as"] == ["Operating Cash Flow / Total Debt (FY2025)"]
 
 
 if __name__ == "__main__":

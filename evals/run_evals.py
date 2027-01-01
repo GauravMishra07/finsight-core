@@ -29,6 +29,7 @@ from api import ChatRequest, answer_question, initial_state, refusal
 from config import telemetry
 from config.settings import settings
 from evals import metrics as m
+from src.agents.citations import strip_markers
 from src.agents.extractor import filing_namespace
 from src.agents.graph import finsight_graph
 from src.agents.grounding import key_ratios
@@ -177,9 +178,12 @@ def memo_suite(tickers, states, repeats, use_judge):
         s = states[inputs["ticker"]]
         # Re-run only the underwriter for stability: it isolates the verdict's randomness from news/RAG drift.
         # verification=None: a fresh draft each time, not a revision of the cached memo.
-        reruns = [await asyncio.to_thread(underwriter_node, {**s, "verification": None}) for _ in range(repeats - 1)]
-        return {"memo": s["final_memo"], "financial_metrics": s["financial_metrics"],
-                "risk_analysis": s.get("risk_analysis") or "", "macro_analysis": s.get("macro_analysis") or "",
+        # Citation markers are stripped: to the judge "[X3]" is noise, and the underwriter never saw the critic's.
+        risk = strip_markers(s.get("risk_analysis") or "")
+        reruns = [await asyncio.to_thread(underwriter_node, {**s, "risk_analysis": risk, "verification": None})
+                  for _ in range(repeats - 1)]
+        return {"memo": strip_markers(s["final_memo"]), "financial_metrics": s["financial_metrics"],
+                "risk_analysis": risk, "macro_analysis": strip_markers(s.get("macro_analysis") or ""),
                 "evidence": s.get("evidence") or [],
                 "verdicts": [m.verdict_from_memo(x) for x in [s["final_memo"]] + [r.get("final_memo") for r in reruns]]}
 
