@@ -14,7 +14,10 @@ MAX_REVISIONS = 2  # each revision is one more underwriter call (~4k Groq tokens
 
 def _issue(p: dict) -> str:
     raw, sentence = (t.replace(" ", " ") for t in (p["raw"], p["sentence"]))
-    if p["expected"]:
+    if p.get("known_as"):
+        fix = (f"in the inputs this figure is {' or '.join(p['known_as'])}. If the sentence means that, keep the figure and "
+               "write that name in full; otherwise replace the figure with the right one from the metrics or key ratios.")
+    elif p["expected"]:
         fix = f"the inputs give {'; '.join(p['expected'])}. Replace it with the value this sentence means."
     else:
         fix = "nothing in the inputs supports it. Remove it, or say plainly that the data doesn't cover it."

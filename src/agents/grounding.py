@@ -83,7 +83,7 @@ ALIASES = {
     "Cash": ("cash",),
     "Total Debt": ("debt", "borrowings"),
     "Interest Expense": ("interest expense", "interest", "interest cost"),
-    "Operating Cash Flow": ("operating cash flow", "operating cash flows", "cash flow from operations", "cash from operations"),
+    "Operating Cash Flow": ("operating cash flow", "operating cash flows", "cash flow from operations", "cash from operations", "ocf"),
     "Capital Expenditure": ("capital expenditure", "capital expenditures", "capex", "capital spending"),
     "Free Cash Flow": ("free cash flow", "fcf"),
 }
@@ -179,7 +179,7 @@ def _sentence(text: str, start: int) -> str:
     line_end = text.find("\n", start)
     line = text[line_start:line_end if line_end >= 0 else len(text)]
     pos = start - line_start
-    ends = [m.end() for m in re.finditer(r"[.!?](?!\d)\s+", line)]
+    ends = [m.end() for m in re.finditer(r"(?<!\bvs)(?<!\bapprox)(?<!\bInc)(?<!\bCorp)(?<!\bU\.S)(?<!\be\.g)(?<!\bi\.e)[.!?](?!\d)\s+", line)]
     begin = max([e for e in ends if e <= pos], default=0)
     end = min([e for e in ends if e > pos], default=len(line))
     return line[begin:end].strip()
@@ -284,10 +284,23 @@ def _candidates(sentence: str, clause: str, kind: str, s: dict) -> list[tuple[st
     return list(dict(out).items())
 
 
+_RATIO = re.compile(r"FY(\d{4}) (?:-?[\d.,]+x \()?([+-]?[\d.,]+)%")
+
+
+def _known_as(x: float, tol: float, kind: str, s: dict, ratios: str) -> list[str]:
+    """What a flagged figure is in the data the writer was given: a metric's value, or one of its key ratios. The
+    sentence may just name it in a way we don't recognise, and a hint with only other values would break a right figure."""
+    if kind == "dollar":
+        return [f"{k}{_fy(y)}" for k, v in s.items() for y, val in v.items() if abs(x - abs(val)) <= tol][-3:]
+    return [f"{line.split(': ')[0]}{_fy(y)}" for line in ratios.splitlines() for y, v in _RATIO.findall(line)
+            if abs(x - abs(float(v.replace(",", "")))) <= tol][-3:]
+
+
 def check_figures(memo: str, financial_metrics: dict, contexts: list[str],
                   matches: list | None = None) -> tuple[float | None, list[dict]]:
-    """(share of checked $ and % figures that are right, problems). A problem is {raw, sentence, expected}: expected
-    lists what the inputs give for the metrics/years its sentence names ([] when nothing supports it at all).
+    """(share of checked $ and % figures that are right, problems). A problem is {raw, sentence, expected, known_as}:
+    expected lists what the inputs give for the metrics/years its sentence names ([] when nothing supports it at all),
+    known_as what the figure itself is in the inputs (_known_as).
     Figures in scenario/stress-test sentences are hypothetical, so they're skipped. Score is None with no figures.
     `matches` collects (end position, label) of each figure that equals a value its sentence names (for citations)."""
     s = _series(financial_metrics)
@@ -301,6 +314,9 @@ def check_figures(memo: str, financial_metrics: dict, contexts: list[str],
             + [(b / a - 1) * 100 for v in core for a, b in combinations(v.values(), 2) if a]}
     quoted = {"dollar": [v for c in contexts for _, v, _ in dollar_amounts(c)],  # the analysts' own figures
               "pct": [v for c in contexts for _, v, _ in percents(c)]}
+    price = (financial_metrics or {}).get("Market Cap")  # its source line carries the share price
+    quoted["dollar"] += [v for _, v, _ in dollar_amounts(price.get("source") or "")] if isinstance(price, dict) else []
+    ratios = key_ratios(financial_metrics)
 
     def near(x, tol, vals):
         return any(abs(x - abs(v)) <= tol for v in vals)
@@ -309,6 +325,7 @@ def check_figures(memo: str, financial_metrics: dict, contexts: list[str],
     figures += [(m, "pct", _num(m.group(1), None)) for m in _PCT.finditer(memo or "")]
     checked, problems = 0, []
     for m, kind, (x, tol) in sorted(figures, key=lambda f: f[0].start()):
+        exact = tol
         tol = max(tol, 0.01 * x)  # "165%" for 165.6%: writers round down as often as to the nearest unit
         if _APPROX.search(memo[max(0, m.start() - 16):m.start()]):
             tol = max(tol, 0.05 * x)  # "around the low-30% range" for 31.3%
@@ -357,7 +374,8 @@ def check_figures(memo: str, financial_metrics: dict, contexts: list[str],
                         abs(abs(c[1]) - x))
             closest = sorted(cands, key=likely)[:4]
             problems.append({"raw": m.group(0), "sentence": sentence[:240],
-                             "expected": [f"{label} = {fmt(v)}" for label, v in closest]})
+                             "expected": [f"{label} = {fmt(v)}" for label, v in closest],
+                             "known_as": _known_as(x, exact, kind, s, ratios)})
     for m in _TIMES.finditer(memo or "") if matches is not None else ():  # "3.1x": cited when it fits, never flagged
         x, tol = _num(m.group(1), None)
         sentence = _sentence(memo, m.start())
