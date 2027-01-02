@@ -1,6 +1,7 @@
 # tests/test_grounding.py — offline: the critic's figure checks (src/agents/grounding.check_figures, key_ratios).
 # Run: .venv/Scripts/python -m tests.test_grounding
-from src.agents.grounding import _money, check_figures, key_ratios, missing_data_claims
+from src.agents.grounding import (_change, _money, check_figures, figures_table, hedged_verdict, insert_figures, key_ratios,
+                                  missing_data_claims, unsupported_claims)
 
 
 def h(*pairs):
@@ -152,7 +153,7 @@ def test_negative_amounts_are_checked():
 
 
 def test_key_ratios_names_missing_data():
-    assert "NOT AVAILABLE (say so if you discuss it, never estimate): Interest Expense, Operating Cash Flow" in key_ratios(D)
+    assert "never estimate): Interest Expense, Operating Cash Flow" in key_ratios(D)
 
 
 def test_claims_without_data_are_flagged():
@@ -181,6 +182,169 @@ def test_right_figures_are_not_replaced():
     # A name we don't know: say what the figure is instead of offering only other values
     odd = check_figures("Cash generation against interest-bearing debt was 20.8%.", intc, [])[1]
     assert odd[0]["known_as"] == ["Operating Cash Flow / Total Debt (FY2025)"]
+
+
+def test_a_proposed_covenant_level_is_a_bound():
+    # KO memo: this only passed because "Operating Cash Flow" also counted as "Cash"
+    ko = {"Operating Cash Flow": {"value": "$1", "history": h(("2025", 7.408e9))}, "Total Debt": {"value": "$1", "history": h(("2025", 45.436e9))}}
+    assert check_figures("**Operating Cash Flow / Total Debt** \u2265 12% (current 16.3%).", ko, [])[1] == []
+
+
+def test_right_figures_from_the_phase_1_memos_pass():
+    # TSLA, INTC and AMC, 2027-01-02: right figures that each cost a rewrite
+    tsla = {"Revenue": {"value": "$1", "history": h(("2023", 96.773e9), ("2024", 97.69e9), ("2025", 94.827e9))},
+            "Net Income": {"value": "$1", "history": h(("2023", 14.997e9), ("2024", 7.091e9), ("2025", 3.794e9))}}
+    memo = "Net margin fell to **4.0%** (FY2025) from **%s** the prior year."
+    assert check_figures(memo.replace("%s", "7.3%"), tsla, [])[1] == []
+    assert check_figures(memo.replace("%s", "15.5%"), tsla, [])[1]  # that was two years before
+    liquid = {"Cash": {"value": "$1", "history": h(("2025", 14.265e9))}, "Short-Term Investments": {"value": "$1", "history": h(("2025", 23.151e9))},
+              "Cash and Short-Term Investments": {"value": "$1", "history": h(("2025", 37.416e9))},
+              "Total Debt": {"value": "$1", "history": h(("2025", 46.585e9))}, "Debt Due in 12 Months": {"value": "$1", "history": h(("2025", 2.5e9))}}
+    assert check_figures("OCF is fine, and cash\u2011and\u2011short\u2011term\u2011investments of $37.42 B exceed the debt due in the next 12 months by 14.97\u00d7.",
+                         liquid, [])[1] == []
+    assert check_figures("This gives a cash\u2011to\u2011short\u2011term\u2011debt coverage of 5.71x.", liquid, [])[1] == []
+
+
+def test_multiples_are_checked_when_both_sides_are_named():
+    amc = {"Total Debt": {"value": "$1", "history": h(("2024", 4.134e9), ("2025", 4.0385e9))},
+           "Stockholders Equity": {"value": "$1", "history": h(("2024", -1.76e9), ("2025", -1.8948e9))},
+           "EBITDA": {"value": "$1", "history": h(("2024", 240.2e6), ("2025", 296e6))},
+           "Interest Expense": {"value": "$1", "history": h(("2024", 443.7e6), ("2025", 530.2e6))},
+           "Cash": {"value": "$1", "history": h(("2024", 632e6), ("2025", 428.5e6))}}
+    # Real AMC sentence, 2027-01-02: 13.6x is debt / EBITDA
+    _, probs = check_figures("Debt is high, yielding a debt\u2011to\u2011equity ratio of roughly 13.6 \u00d7 (from \u201cTotal Debt / EBITDA\u201d of 13.6 \u00d7).", amc, [])
+    assert len(probs) == 1 and probs[0]["expected"][0] == "Total Debt / Stockholders Equity (FY2025) = -2.13x"
+    assert probs[0]["known_as"] == ["Total Debt / EBITDA (FY2025)"]
+    assert check_figures("Interest coverage was 1.6x in FY2025.", amc, [])[1] and check_figures("Interest coverage is above 2x.", amc, [])[1]
+    for fine in ("Total Debt/EBITDA is 13.6\u00d7 and interest coverage 0.6\u00d7.", "Debt is about 9.4 times cash.", "Debt/EBITDA was 17.2x in FY2024.",
+                 "Interest coverage is below 1.0x.", "Interest coverage \u2265 1.5x.", "Covenant: minimum interest coverage of 3.0x.",
+                 "Net debt / EBITDA is 12.2x.", "Leverage of 99x is unusual.", "Debt to EBITDA of 5x is the covenant limit [F3]."):
+        assert check_figures(fine, amc, [])[1] == [], fine
+
+
+# American Airlines FY2024-25: cash alone (1.06) looks far short of the debt due (3.64), but it holds 4.88 of investments
+AAL = {"Total Assets": {"value": "$1", "history": h(("2024", 61.783e9), ("2025", 61.774e9))},
+       "Total Liabilities": {"value": "$1", "history": h(("2024", 65.76e9), ("2025", 65.5e9))},
+       "Cash": {"value": "$1", "history": h(("2024", 0.902e9), ("2025", 1.056e9))},
+       "Total Debt": {"value": "$1", "history": h(("2024", 30.47e9), ("2025", 29.007e9))},
+       "Free Cash Flow": {"value": "$1", "history": h(("2024", 1.3e9), ("2025", -0.68e9))},
+       "Current Assets": {"value": "$1", "history": h(("2024", 13.154e9), ("2025", 12.205e9))},
+       "Current Liabilities": {"value": "$1", "history": h(("2024", 24.295e9), ("2025", 24.492e9))},
+       "Short-Term Investments": {"value": "$1", "history": h(("2024", 6.18e9), ("2025", 4.882e9))},
+       "Cash and Short-Term Investments": {"value": "$1", "history": h(("2024", 7.082e9), ("2025", 5.938e9))},
+       "Debt Due in 12 Months": {"value": "$1", "history": h(("2024", 5.196e9), ("2025", 3.641e9))},
+       "Debt Due in Years 2-3": {"value": "N/A", "history": []}}
+
+
+def test_longer_names_are_not_shorter_ones():
+    ok = lambda memo: check_figures(memo, AAL, [])[1] == []  # noqa: E731
+    assert ok("Current assets of $12.2 billion against current liabilities of $24.5 billion.")
+    assert ok("Cash was $1.06 billion and short\u2011term investments were $4.88 billion, $5.94 billion in total.")
+    assert ok("Cash and short-term investments of $5.9 billion cover the $3.6 billion of debt due within 12 months.")
+    assert not ok("Current assets were $61.8 billion.")  # that is total assets
+    assert not ok("Debt due in 12 months is $29.0 billion.")  # that is total debt
+    assert not ok("Cash was $5.94 billion.")
+
+
+def test_liquidity_ratios():
+    text = key_ratios(AAL)
+    assert "Current ratio (Current Assets / Current Liabilities): FY2024 0.54x, FY2025 0.50x" in text
+    assert "Cash and Short-Term Investments / Debt Due in 12 Months: FY2024 1.36x, FY2025 1.63x" in text
+    assert "never estimate): Debt Due in Years 2-3" in text
+    cash_only = {k: v for k, v in AAL.items() if "Short-Term" not in k}
+    assert "\nCash / Debt Due in 12 Months: FY2024 0.17x, FY2025 0.29x" in key_ratios(cash_only)
+    assert "Free Cash Flow turned negative" in text and "Total Debt -4.8%" in text  # ready-made changes for every metric
+
+
+def test_changes_read_the_right_way_round():
+    assert [_change(*x) for x in ((100, 108.9), (100, 100), (200, 100), (0, 5), (5, 0))] == ["+8.9%", "+0.0%", "-50.0%", "n/a", "-100.0%"]
+    assert [_change(*x) for x in ((-1, 2), (1, -2), (-1, -2), (-2, -1), (-1, -1))] == [
+        "turned positive", "turned negative", "100.0% more negative", "50.0% less negative", "no change"]
+
+
+def test_figures_table():
+    m = {**AAL, "Market Cap": {"value": "$7,880,000,000", "as_of": "2027-01-01", "history": []},
+         "Gap": {"value": "$1", "history": h(("2022", 5e6), ("2025", 6e6))}, "Zero": {"value": "$1", "history": h(("2024", 0), ("2025", 6e6))}}
+    rows = figures_table(m).split("\n")
+    assert "| Cash | $1.06B | FY2025 | +17.1% |" in rows
+    assert "| Free Cash Flow | -$680.00M | FY2025 | turned negative |" in rows
+    assert "| Debt Due in Years 2-3 | not available | n/a | n/a |" in rows
+    assert "| Market Cap | $7.88B | price of 2027-01-01 | n/a |" in rows
+    assert "| Gap | $6.00M | FY2025 | n/a |" in rows and "| Zero | $6.00M | FY2025 | n/a |" in rows  # no year before, or a zero
+    assert len(rows) == len(m) + 2
+    assert figures_table({}) == figures_table({"Cash": {"value": "N/A", "history": []}}) == ""
+
+
+def test_figures_table_is_inserted_once():
+    table = figures_table(AAL)
+    for memo in ("# M\n## Quantitative Financial Health\nText.\n## Next\nEnd.", "# M\n## 2. Quantitative Financial Health  \n\nText.",
+                 "No headings at all."):
+        out = insert_figures(memo, AAL)
+        assert out.count(table) == 1 and out.count("Quantitative Financial Health") == 1, memo
+    assert insert_figures("## 2. Quantitative Financial Health\nText.", AAL) == f"## 2. Quantitative Financial Health\n\n{table}\n\nText."
+    assert insert_figures("Memo.", {}) == "Memo."
+
+
+def test_outside_standards_are_flagged():
+    flagged = lambda t: len(unsupported_claims(t, M)) == 1  # noqa: E731
+    for real in (  # from saved KO, TSLA, AAL, LCID, AMC and INTC memos
+            "- **Interest coverage** of 9.0\u00d7 exceeds the typical covenant threshold of 3.0\u00d7, suggesting ample ability.",
+            "Liquidity is sufficient, and debt\u2011service metrics comfortably exceed common covenant thresholds.",
+            "* **Leverage** \u2013 Debt ratios (Debt/EBITDA 0.9x) remain well below typical covenant thresholds.",
+            "| **Interest Coverage** | 2.1\u00d7 | Below typical investment\u2011grade comfort zone |",
+            "EBITDA margin improved but is still far below industry norms.",
+            "The ratio is 2.19x, comfortably below the 3x threshold commonly applied to large consumer\u2011goods firms.",
+            "This implies modest leverage relative to peers."):
+        assert flagged(real), real
+    for fine in (  # also from saved memos
+            "1. Suggested covenant: minimum interest coverage of at least 4.0\u00d7 (current 9.0\u00d7).",
+            "**Approve** with standard covenant monitoring, focusing on debt service coverage.",
+            "Given negative equity, the Company does not meet the minimum credit standards for approval.",
+            "The credit is unbankable under standard underwriting guidelines.", "No industry benchmark is given, so none is compared.",
+            "Margins are below the sector average, the filing says [F3].", "Operating cash flow comfortably exceeds capital expenditures."):
+        assert unsupported_claims(fine, M) == [], fine
+
+
+def test_false_turning_points_are_flagged():
+    amc = {"EBITDA": {"value": "$1", "history": h(("2021", -505e6), ("2022", -125e6), ("2023", 290.7e6), ("2024", 240.2e6), ("2025", 296e6))}}
+    _, why = unsupported_claims("| **EBITDA** | EBITDA margin 6.1%; first positive EBITDA after years of deficits. |", amc)[0]
+    assert why.startswith("EBITDA was already positive in FY2023 ($290.7M) and FY2024 ($240.2M).")
+    assert unsupported_claims("EBITDA turned positive in FY2025 ($296 M) after years of deficits, yet cash is short.", amc)
+    for fine in ("EBITDA turned positive in FY2023 and reached $296 M in FY2025.", "EBITDA has turned positive since 2023.",
+                 "EBITDA turned positive only recently, reaching $296 M.", "FY2023 brought the first positive EBITDA in FY2023."):
+        assert unsupported_claims(fine, amc) == [], fine
+
+
+def test_a_trend_must_hold_every_year():
+    # Real MSFT sentence, 2027-01-02; net income fell in FY2023
+    msft = {"Revenue": {"value": "$1", "history": h(("2022", 198.3e9), ("2023", 211.9e9), ("2024", 245.1e9), ("2025", 281.7e9), ("2026", 331.8e9))},
+            "Net Income": {"value": "$1", "history": h(("2022", 72.7e9), ("2023", 72.4e9), ("2024", 88.1e9), ("2025", 101.8e9), ("2026", 133.0e9))}}
+    _, why = unsupported_claims("Profitability has improved each year, with net income rising to $133.0 B.", msft)[0]
+    assert why == "Net Income fell in FY2023. Correct or remove this claim."
+    assert unsupported_claims("Net margin has steadily improved.", msft)[0][1].startswith("Net Income / Revenue fell in FY2023")
+    for fine in ("Revenue has grown every year.", "Net income grew each year from FY2023 to FY2026.", "Net income is consistently positive.",
+                 "Covenants are tested each year.", "Net income rose and then fell, reviewed every year."):
+        assert unsupported_claims(fine, msft) == [], fine
+    intc = {"Revenue": {"value": "$1", "history": h(("2021", 79e9), ("2022", 63e9), ("2023", 54.2e9), ("2024", 53.1e9), ("2025", 52.9e9))}}
+    assert unsupported_claims("Revenue has declined consecutively each year, with FY2024\u2192FY2025 down 0.5%.", intc) == []
+
+
+def test_not_reported_is_not_none():
+    amc = {**D, "Short-Term Investments": {"value": "N/A", "history": []}, "Cash and Short-Term Investments": {"value": "N/A", "history": []}}
+    claim = "Cash covers the debt due, but the absence of short\u2011term investments limits additional liquidity buffers."  # AMC, 2027-01-02
+    assert missing_data_claims(claim, amc) == [claim]
+    for fine in ("No short-term investments are reported.", "Short-term investments are not available.", "There is no cash shortfall."):
+        assert missing_data_claims(fine, amc) == [], fine
+    assert missing_data_claims(claim, AAL) == []  # the figure is there
+
+
+def test_two_verdicts_at_once_are_flagged():
+    memo = "## Final Underwriting Recommendation (Approve, Review, or Decline with justification)  \n\n%s"
+    for real in ("**Approve with Review** \u2013 Intel\u2019s liquidity is strong.", "**Review \u2013 Conditional Approval**  \nThe revenue base is large."):
+        assert hedged_verdict(memo % real), real
+    for fine in ("**Approve** credit exposure, subject to periodic covenant review.", "**Recommendation: Decline**", "**Review** \u2013 The losses are severe.",
+                 "**Review** \u2013 A deeper review of covenants is required before approval."):
+        assert hedged_verdict(memo % fine) is None, fine
 
 
 if __name__ == "__main__":

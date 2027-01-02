@@ -32,7 +32,7 @@ from evals import metrics as m
 from src.agents.citations import strip_markers
 from src.agents.extractor import filing_namespace
 from src.agents.graph import finsight_graph
-from src.agents.grounding import key_ratios
+from src.agents.grounding import figures_table, key_ratios
 from src.agents.underwriter import underwriter_node
 from src.rag.embedder import embedder
 from src.rag.vector_store import vector_store
@@ -193,9 +193,13 @@ def memo_suite(tickers, states, repeats, use_judge):
         upstream = [metrics_json, o["risk_analysis"], o["macro_analysis"]]
         seen = [*upstream, key_ratios(o["financial_metrics"])]  # exactly what the underwriter saw
         grounding, ungrounded = m.numeric_grounding(o["memo"], o["financial_metrics"], seen[1:])
+        # Code writes the figures table, so its figures are right by design: score the LLM's own text without it too
+        prose = o["memo"].replace(figures_table(o["financial_metrics"]), "")
+        prose_grounding, prose_bad = m.numeric_grounding(prose, o["financial_metrics"], seen[1:])
         accuracy, wrong = m.metric_accuracy(o["financial_metrics"], reference_outputs["metrics"])
         results = [
             {"key": "numeric_grounding", "score": grounding, "comment": f"ungrounded: {ungrounded}"},
+            {"key": "numeric_grounding_prose", "score": prose_grounding, "comment": f"ungrounded: {prose_bad}"},
             {"key": "metric_accuracy", "score": accuracy, "comment": f"wrong: {wrong}"},
             {"key": "headings_present", "score": m.headings_present(o["memo"])},
             {"key": "verdict_parsed", "score": float(o["verdicts"][0] is not None), "comment": str(o["verdicts"][0])},
@@ -206,7 +210,7 @@ def memo_suite(tickers, states, repeats, use_judge):
         if use_judge:
             j, task = judge(), f"Write a credit underwriting memo for {inputs['ticker']}."
             results += await llm_results(
-                memo_faithfulness=j["faithfulness"].ascore(user_input=task, response=o["memo"],
+                memo_faithfulness=j["faithfulness"].ascore(user_input=task, response=prose,
                                                            retrieved_contexts=seen),
                 risk_faithfulness=j["faithfulness"].ascore(user_input=task, response=o["risk_analysis"],
                                                            retrieved_contexts=[metrics_json]),

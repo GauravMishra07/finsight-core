@@ -13,6 +13,7 @@ class AgentState(TypedDict):
     financial_metrics: Dict[str, Any]
     risk_analysis: Optional[str]
     
+    company_name: Optional[str]  # for the prompts, or the model invents one from the ticker; not sent to the UI
     company_overview: Optional[str]  # 2-3 sentence business description for the report header
     macro_analysis: Optional[str]
     competitor_analysis: Optional[str] # NEW: Stores competitor intel

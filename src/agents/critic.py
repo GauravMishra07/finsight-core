@@ -3,7 +3,8 @@
 back for revision when it finds problems. Each figure is checked against what its own sentence says it is (see
 grounding.check_figures), and the feedback names the correct value, so the revision can fix it rather than guess."""
 from src.agents.citations import check_markers, cite_figures
-from src.agents.grounding import check_figures, headings_present, missing_data_claims, verdict_from_memo
+from src.agents.grounding import (check_figures, headings_present, hedged_verdict, insert_figures, missing_data_claims,
+                                  unsupported_claims, verdict_from_memo)
 from src.agents.state import AgentState
 from config.logger import setup_logger
 
@@ -38,9 +39,13 @@ def critic_node(state: AgentState) -> dict:
         structure.append("Use exactly the four required ## headings.")
     if verdict_from_memo(memo) is None:
         structure.append("Under '## Final Underwriting Recommendation', state exactly one verdict: Approve, Review or Decline.")
+    if hedge := hedged_verdict(memo):
+        structure.append(f'"{hedge}" gives two verdicts. Open the recommendation with exactly one of Approve, Review or Decline: '
+                         "Review if it depends on further checks. Put conditions in the justification.")
     issues = [_issue(p) for p in problems] + structure
     issues += [f'"{c[:240]}": the data has no figures for this. Say it is not available, or remove the claim.'
                for c in missing_data_claims(memo, state.get("financial_metrics") or {})]
+    issues += [f'"{c[:240]}": {fix}' for c, fix in unsupported_claims(memo, state.get("financial_metrics") or {})]
     verification = {"grounding": score, "ungrounded": [p["raw"] for p in problems], "issues": issues,
                     "revisions": revisions}
 
@@ -60,6 +65,7 @@ def critic_node(state: AgentState) -> dict:
                     f"{out['verification']['issues']}")
     if route_after_critic({**state, **out}) == "done":  # cite last: a revision must start from the plain memo
         text, passages = check_markers(best["memo"], state.get("passages") or {})
+        text = insert_figures(text, state.get("financial_metrics") or {})  # here, so no rewrite ever pays for it or changes it
         out["final_memo"], figures = cite_figures(text, state.get("financial_metrics") or {})
         risk = state.get("risk_analysis")
         if risk:

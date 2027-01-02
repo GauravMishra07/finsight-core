@@ -1,8 +1,9 @@
 # tests/test_citations.py: offline, source markers in memos and copilot answers.
 # Run: .venv/Scripts/python -m tests.test_citations
 from src.agents.citations import check_markers, cite_figures, label, strip_markers
+from src.agents.grounding import figures_table
 from src.agents.macro_reviewer import _passages
-from src.agents.risk_analyst import _debt
+from src.agents.risk_analyst import _debt, _debt_due
 
 SRC = {"F1": {"title": "10-K passage", "text": "Other text here.\nWe rely on aircraft fuel suppliers and higher fuel prices would hurt margins."},
        "N1": {"title": "Shares slide", "text": "Shares slide (2026-12-01): Airline shares slide after weak bookings.", "url": "https://x.test/a"},
@@ -92,6 +93,38 @@ def test_total_debt_from_real_tag_sets():
     for tags, total in cases:
         assert abs(_debt(tags) - total) < 0.02, (tags, _debt(tags))
     assert _debt({}) is None
+
+
+def test_debt_due_from_real_tag_sets():
+    mat, cur = "LongTermDebtMaturitiesRepaymentsOfPrincipalInNextTwelveMonths", "LongTermDebtCurrent"
+    cases = [  # tags in $B from the latest 10-Ks -> debt due within 12 months
+        ({mat: 1.822, "CommercialPaper": 1.495}, 3.317),  # KO: commercial paper isn't in the maturity table
+        ({mat: 3.641, cur: 3.641, "LongTermDebtAndCapitalLeaseObligationsCurrent": 3.753}, 3.641),  # AAL: without finance leases
+        ({cur: 0.672}, 0.672),  # LCID has no maturity tag
+        ({cur: 2.997, "CommercialPaper": 0.0, "DebtCurrent": 3.154}, 3.154),  # PFE: DebtCurrent has all of it
+        ({mat: 3.542, "ShortTermBorrowings": 6.596}, 10.138),  # WMT
+    ]
+    for tags, due in cases:
+        assert abs(_debt_due(tags) - due) < 0.001, (tags, _debt_due(tags))
+    assert _debt_due({}) is None and _debt_due({"ShortTermBorrowings": 64.8}) is None  # JPM: only part of it is known
+
+
+def test_a_multiple_cites_the_ratio_it_names():
+    # AAL memo: debt due / interest expense is 2.1x as well, and was cited as the source of interest coverage
+    m = {k: _metric(("2025", v)) for k, v in (("EBITDA", 3.67e9), ("Interest Expense", 1.72e9), ("Total Debt", 29.01e9), ("Debt Due in 12 Months", 3.641e9))}
+    text = "Interest coverage is 2.1\u00d7 and debt\u2011to\u2011EBITDA is 7.9\u00d7, with debt due in 12 months of $3.64 B."
+    assert cite_figures(text, m)[0].startswith("Interest coverage is 2.1\u00d7 [X2] [X1] and"), cite_figures(text, m)[0]
+
+
+def test_every_row_of_the_figures_table_is_cited():
+    m = {**M, "Total Debt": _metric(("2025", 60e9)), "Current Assets": _metric(("2025", 41e9)), "Short-Term Investments": _metric(("2025", 7e9)),
+         "Cash and Short-Term Investments": _metric(("2025", 12e9)), "Debt Due in 12 Months": _metric(("2025", 4e9)),
+         "Debt Due in Years 2-3": _metric(("2025", 9e9)), "Net Income": _metric(("2024", -1e9), ("2025", -2e9))}
+    table = figures_table(m)
+    text, cited = cite_figures(table, m)
+    for i, row in enumerate(text.split("\n")[2:], 1):
+        assert row.count("[X") == 1 and f" [X{i}] |" in row, row  # its own metric, and only that
+    assert len(cited) == len(m) and strip_markers(text) == table  # evals cut the table out by exact text
 
 
 if __name__ == "__main__":
