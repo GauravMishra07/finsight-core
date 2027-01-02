@@ -133,7 +133,8 @@ def news_node(state: AgentState) -> dict:
     name = _company_name(ticker)
     logger.info(f"[Qualitative Agent] Fetching real-time news for '{name}' via DuckDuckGo...")
     items = _fetch_news(name, ticker)
-    return {"news": label([n["text"] for n in items], "N") or "No recent news found.", "news_items": items}
+    return {"news": label([n["text"] for n in items], "N") or "No recent news found.", "news_items": items,
+            "company_name": name}
 
 
 @step("filing_search")

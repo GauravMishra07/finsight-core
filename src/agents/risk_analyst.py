@@ -7,7 +7,7 @@ from datetime import date
 
 import requests
 
-from src.agents.grounding import CREDIT
+from src.agents.grounding import CREDIT, LIQUIDITY, unsupported_claims
 from src.agents.state import AgentState
 from src.mcp.tools.edgar_client import edgar_client
 from config.settings import settings
@@ -338,7 +338,13 @@ CREDIT_TAGS = {
     "Operating Cash Flow": (["NetCashProvidedByUsedInOperatingActivities",
                              "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"], True),
     "Capital Expenditure": (["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"], True),
+    "Current Assets": (["AssetsCurrent"], False),
+    "Current Liabilities": (["LiabilitiesCurrent"], False),
+    # The first tag that fits, never a sum: several can count the same investments (AAL has only the last one)
+    "Short-Term Investments": (["ShortTermInvestments", "MarketableSecuritiesCurrent", "OtherShortTermInvestments",
+                                "AvailableForSaleSecuritiesDebtSecuritiesCurrent"], False),
 }
+MATURITY_TAGS = [f"LongTermDebtMaturitiesRepaymentsOfPrincipalIn{p}" for p in ("NextTwelveMonths", "YearTwo", "YearThree")]
 
 
 def _debt(v: dict) -> float | None:
@@ -357,10 +363,21 @@ def _debt(v: dict) -> float | None:
     return max(totals, default=None)
 
 
+def _debt_due(v: dict) -> float | None:
+    """Debt due within 12 months from one year's tags: long-term debt maturing plus short-term borrowings (KO's
+    commercial paper isn't in its maturity table). None when no long-term part is tagged."""
+    long_term = next((v[t] for t in (MATURITY_TAGS[0], "LongTermDebtCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent")
+                      if t in v), None)
+    totals = [v["DebtCurrent"]] if "DebtCurrent" in v else []
+    if long_term is not None:
+        totals.append(long_term + max(v.get("ShortTermBorrowings", 0), v.get("CommercialPaper", 0)))
+    return max(totals, default=None)
+
+
 def _credit_metrics(cik: int, assets: list) -> dict:
-    """Cash, debt, interest and cash flow for the balance sheet's fiscal years. A metric with no value for the latest
+    """Cash, debt, interest, cash flow and liquidity for the balance sheet's fiscal years. A metric with no value for the latest
     year is N/A as a whole: an old figure would read as the current one."""
-    jobs = [(t, False) for t in DEBT_TAGS] + [(t, flow) for tags, flow in CREDIT_TAGS.values() for t in tags]
+    jobs = [(t, False) for t in DEBT_TAGS + MATURITY_TAGS] + [(t, flow) for tags, flow in CREDIT_TAGS.values() for t in tags]
 
     def fetch(job):
         try:
@@ -386,6 +403,16 @@ def _credit_metrics(cik: int, assets: list) -> dict:
     ocf, capex = ({p["end"]: p["val"] for p in out[k]["history"]} for k in ("Operating Cash Flow", "Capital Expenditure"))
     out["Free Cash Flow"] = metric(lambda end: ocf[end] - capex[end] if end in ocf and end in capex else None,
                                    "Derived: SEC XBRL operating cash flow - capital expenditure")
+    cash, short = ({p["end"]: p["val"] for p in out[k]["history"]} for k in ("Cash", "Short-Term Investments"))
+    out["Cash and Short-Term Investments"] = metric(lambda end: cash[end] + short[end] if end in cash and end in short else None,
+                                                    "Derived: SEC XBRL cash + short-term investments")
+    out["Debt Due in 12 Months"] = metric(lambda end: _debt_due({t: got[t][end] for t in DEBT_TAGS + MATURITY_TAGS if end in got[t]}),
+                                          "Derived: SEC XBRL long-term debt maturing within 12 months + short-term borrowings")
+    out["Debt Due in Years 2-3"] = metric(
+        lambda end: sum(got[t][end] for t in MATURITY_TAGS[1:]) if all(end in got[t] for t in MATURITY_TAGS[1:]) else None,
+        "Derived: SEC XBRL long-term debt maturing in years two and three")
+    for k in LIQUIDITY:  # the latest year and its change are all the memo uses; five years would add ~200 tokens per prompt
+        out[k]["history"] = out[k]["history"][-2:]
     return {k: out[k] for k in CREDIT}
 
 
@@ -436,11 +463,12 @@ def risk_analyst_node(state: AgentState) -> dict:
 
     prompt = f"""
     You are an expert commercial credit underwriter.
-    Review these exact audited financial metrics for {ticker}:
+    Review these exact audited financial metrics for {state.get("company_name") or ticker} ({ticker}):
     {prompt_metrics(metrics_dict)}
 
     Write a concise, 2-paragraph analysis of their financial health, leverage, and profitability based ONLY on these numbers.
     Total Liabilities is not debt: only Total Debt is. If a value is N/A, say it is not available and don't assess it.
+    Never compare with a typical, industry or peer level: none is given.
     Return a single JSON object (not an array) in this format: {{"analysis": "your summary here"}}
     """
 
@@ -459,6 +487,9 @@ def risk_analyst_node(state: AgentState) -> dict:
         analysis = raw.get("analysis") if isinstance(raw, dict) else None
         if isinstance(analysis, (list, dict)):
             analysis = json.dumps(analysis, indent=2)
+        for claim, why in unsupported_claims(analysis or "", metrics_dict):  # dropped here, or the memo would repeat it
+            logger.info(f"[Quantitative Agent] Dropped a claim: {claim!r}: {why}")
+            analysis = analysis.replace(claim, "").strip()
 
         return {
             "financial_metrics": metrics_dict,

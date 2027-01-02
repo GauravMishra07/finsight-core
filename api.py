@@ -224,6 +224,7 @@ def _analyze(request: AnalyzeRequest, user_id: int | None, events: queue.Queue |
             final_state.pop("filing_context", None)  # macro inputs, already inside evidence
             final_state.pop("news", None)
             final_state.pop("news_items", None)
+            final_state.pop("company_name", None)
             final_state.pop("passages", None)  # full passages; `sources` keeps a short quote of the cited ones
             final_state.pop("best_draft", None)  # the critic's working copy of the memo
             if key and not final_state.get("errors"):  # never cache a degraded report; a retry may fix it

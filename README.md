@@ -23,7 +23,7 @@ The application has a decoupled architecture: a **FastAPI** backend running a La
 When a ticker is submitted, the graph runs:
 
 ```text
-extractor → (risk_analyst ∥ macro_reviewer) → underwriter ⇄ critic (checks every figure; one revision max)
+extractor → (risk_analyst ∥ macro_reviewer) → underwriter ⇄ critic (checks every figure; two revisions max)
 ```
 
 The quantitative and qualitative agents run **in parallel**, then the underwriter combines their results.
@@ -139,7 +139,7 @@ cd finsight-web && node --test lib/finance.test.ts
 
 | Suite | Metrics |
 |---|---|
-| `memo` | numeric grounding, metric accuracy, headings, verdict parsed/stability (deterministic); memo / risk / macro faithfulness, verdict justified, gaps acknowledged (RAGAS judge) |
+| `memo` | numeric grounding (with and without the code-written figures table), metric accuracy, headings, verdict parsed/stability (deterministic); memo / risk / macro faithfulness, verdict justified, gaps acknowledged (RAGAS judge) |
 | `chat` | faithfulness, answer relevancy, answer correct (pass/fail against the reference); refusal on unanswerable questions |
 | `retrieval` | hit@3/6/8/10/15, MRR (deterministic); context precision, context recall (RAGAS judge) |
 
